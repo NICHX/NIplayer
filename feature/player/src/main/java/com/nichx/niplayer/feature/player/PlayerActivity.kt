@@ -40,8 +40,8 @@ import dagger.hilt.android.AndroidEntryPoint
  * 把「视频播放」从主界面导航（NavHost 路由）迁移为独立窗口承载，以获得窗口级转场
  * （播放画面随窗口一起从右侧滑入 / 滑出），解决 SurfaceView 不随 Compose slide 转场的问题。
  *
- * - 播放请求仍走全局单例 [PlaybackRequestHolder]（同进程），本 Activity 直接
- *   `consume()` 取走，无需 Intent 传状态。
+ * - 播放请求仍走全局单例 [com.nichx.niplayer.common.request.ScreenRequestStore]（同进程），
+ *   本 Activity 直接 `consume` 取走，无需 Intent 传状态。
  * - 页面内容复用 [PlayerScreen]（内含 [BackHandler] / 横竖屏自控 / 全屏沉浸 / PiP），
  *   返回统一走 `finish()`，[PlayerViewModel.onCleared] 照常落进度 / 缩略图 / 云同步。
  * - **音频播放器不受影响**：音频仍走主界面导航内 [AudioPlayerScreen] + 音乐条 + 均衡器。
@@ -152,7 +152,7 @@ class PlayerActivity : ComponentActivity() {
      * 实例复用（singleTask）时接收新的播放请求。
      *
      * 其他软件「打开 / 分享」视频、或应用内再次拉起本播放器时，
-     * [com.nichx.niplayer.player.kernel.PlaybackRequestHolder] 已写入新请求；
+     * [com.nichx.niplayer.common.request.ScreenRequestStore] 已写入新请求；
      * 此处消费并接手播放（无新请求则保持当前播放不变）。
      */
     override fun onNewIntent(intent: Intent) {

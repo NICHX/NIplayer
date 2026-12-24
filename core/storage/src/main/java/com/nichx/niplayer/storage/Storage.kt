@@ -26,6 +26,14 @@ interface Storage {
     val library: MediaLibraryEntity
 
     /**
+     * 关联媒体库的 ID。
+     *
+     * 供不依赖 :core:database 的模块（如 :player:kernel）读取存储源标识，
+     * 避免其直接接触 Room 实体。
+     */
+    val libraryId: Int get() = library.id
+
+    /**
      * 列出目录下的文件/子目录。
      *
      * @param directory 目录，传根目录用 [StorageFactory.ROOT]。

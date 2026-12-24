@@ -62,7 +62,7 @@ object MediaSourceBuilder {
             else -> {
                 // BUG-P5 修复：构造带 scheme 的绝对 URI，避免 media3 把相对路径误判
                 val path = file.path.ifEmpty { file.name }.removePrefix("/")
-                val absoluteUri = Uri.parse("niplayer-storage://${storage.library.id}/$path")
+                val absoluteUri = Uri.parse("niplayer-storage://${storage.libraryId}/$path")
                 // BUG-19+23 修复：将 storage 引用随 NxMediaSource 传递给 PlayerViewModel，
                 // 由 PlayerViewModel 在切换或 onCleared 时按 ownsStorage 决定是否关闭，
                 // 避免播放/切集期间创建的 Storage 永不关闭导致 SMB 连接泄漏。

@@ -12,10 +12,11 @@ import com.nichx.niplayer.database.entity.PlayHistoryEntity
 import com.nichx.niplayer.database.enums.MediaType
 import com.nichx.niplayer.common.media.MediaFileTypes
 import com.nichx.niplayer.common.media.MediaFileTypes.isImageFile
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.home.PlayStartResult
 import com.nichx.niplayer.feature.home.PlayStarter
 import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequest
-import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequestHolder
 import com.nichx.niplayer.feature.home.quickaccess.QuickAccessUiItem
 import com.nichx.niplayer.storage.StorageFactory
 import com.nichx.niplayer.thumbnail.RemoteThumbnailRequest
@@ -55,11 +56,10 @@ import javax.inject.Inject
  *   [combine] 关联 [MediaLibraryDao.getAll] 获取存储源显示名与有效性
  *
  * 续播（P1）：[resumePlay] 委托 [PlayStarter.startFromHistory] 构造 PlaybackRequest 并写入
- * [com.nichx.niplayer.player.kernel.PlaybackRequestHolder]，成功后 emit
- * [HomeTabEvent.NavigateToPlayer] 供 UI 导航。
+ * [ScreenRequestStore]，成功后 emit [HomeTabEvent.NavigateToPlayer] 供 UI 导航。
  *
  * 快速访问打开（P1）：[openQuickAccessItem] 按类型分流——文件夹 emit
- * [HomeTabEvent.NavigateToStorageFile]，图片写入 [ImageViewerRequestHolder] 后 emit
+ * [HomeTabEvent.NavigateToStorageFile]，图片写入图片查看请求槽位后 emit
  * [HomeTabEvent.NavigateToImageViewer]，其余文件委托 [PlayStarter.startFromQuickAccess]。
  */
 @HiltViewModel
@@ -72,7 +72,7 @@ class HomeTabViewModel @Inject constructor(
     private val storageFactory: StorageFactory,
     private val thumbnailManager: ThumbnailManager,
     private val videoDao: VideoDao,
-    private val imageViewerRequestHolder: ImageViewerRequestHolder,
+    private val requestStore: ScreenRequestStore,
 ) : ViewModel() {
 
     private val recentFlow = playHistoryDao.getRecentFlow(RECENT_WINDOW)
@@ -572,7 +572,7 @@ class HomeTabViewModel @Inject constructor(
                 _events.tryEmit(HomeTabEvent.NavigateToStorageFile(entity.libraryId, entity.storagePath))
             } else if (MediaFileTypes.isImageFile(entity.name)) {
                 // 图片书签：走图片查看页（与文件浏览页 openImageFile 一致），目录取父目录
-                imageViewerRequestHolder.set(
+                requestStore.put(
                     ImageViewerRequest(
                         storageId = entity.libraryId,
                         directoryPath = entity.storagePath.substringBeforeLast('/', missingDelimiterValue = ""),

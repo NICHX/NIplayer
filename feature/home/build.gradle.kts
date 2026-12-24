@@ -85,11 +85,7 @@ dependencies {
     implementation(libs.coil.video)
     implementation(libs.coil.network.okhttp)
 
-    // media3-datasource：编译期可见 androidx.media3.datasource.DataSource.Factory 类型
-    // （NxMediaSource.DataSource 构造参数引用该类型；:player:kernel / :core:storage 均
-    // implementation 引入不传递，:feature:home 构造 StorageDataSource.Factory 需直接依赖）
-    implementation(libs.media3.common)
-    implementation(libs.media3.datasource)
+    // 不在本模块声明 media3 依赖：播放源一律经 MediaSourceBuilder 构造（媒体库模块不接触播放栈类型）
 
     testImplementation(libs.junit)
 }

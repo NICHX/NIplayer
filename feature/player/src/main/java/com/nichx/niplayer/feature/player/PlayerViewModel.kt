@@ -32,15 +32,18 @@ import com.nichx.niplayer.player.kernel.NxPlayer
 import com.nichx.niplayer.player.kernel.NxVideoScaleMode
 import com.nichx.niplayer.player.kernel.PlaybackEvent
 import com.nichx.niplayer.player.kernel.PlaybackRequest
-import com.nichx.niplayer.player.kernel.PlaybackRequestHolder
 import com.nichx.niplayer.player.kernel.PlaybackState
 import com.nichx.niplayer.player.kernel.isAudioFile
-import com.nichx.niplayer.player.kernel.PlaylistHolder
 import com.nichx.niplayer.player.kernel.PlaylistItem
+import com.nichx.niplayer.player.kernel.PlaylistSnapshot
 import com.nichx.niplayer.player.kernel.SubtitleTrackInfo
 import com.nichx.niplayer.player.kernel.VideoSize
 import com.nichx.niplayer.common.coroutine.AppCoroutineScope
 import com.nichx.niplayer.common.media.ExternalMediaShare
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.clear
+import com.nichx.niplayer.common.request.consume
+import com.nichx.niplayer.common.request.observe
 import com.nichx.niplayer.storage.AbstractStorageFile
 import com.nichx.niplayer.storage.Storage
 import com.nichx.niplayer.storage.StorageAccess
@@ -86,11 +89,11 @@ import javax.inject.Inject
 /**
  * 播放器屏幕 ViewModel。
  *
- * 从 [PlaybackRequestHolder] 消费 [PlaybackRequest]（由文件浏览页 :feature:home 构造并写入），
+ * 从 [ScreenRequestStore] 消费 [PlaybackRequest]（由文件浏览页 :feature:home 构造并写入），
  * 自动加载播放源。
  *
  * 生命周期：
- * - init 时 [PlaybackRequestHolder.consume] 取出请求（取出即清空，避免跨会话残留）
+ * - init 时 consume 取出请求（取出即清空，避免跨会话残留）
  * - 有请求时 setSource → seekTo（续播）→ prepare → play
  * - 无请求时（如直接进入播放路由而无待播放源）进入 [PlaybackState.Idle]，UI 显示提示
  * - [onCleared] 释放 [NxPlayer]，并保存最终播放进度到 play_history 表
@@ -105,18 +108,17 @@ import javax.inject.Inject
  *
  * @param player 由 [com.nichx.niplayer.player.kernel.di.PlayerModule] 绑定，
  *               实际实现为 [com.nichx.niplayer.player.kernel.media3.NxMedia3Player]
- * @param playbackRequestHolder 跨模块传递播放请求的 @Singleton 持有者
+ * @param requestStore 跨页请求的统一持有者（播放请求 / 播放列表）
  * @param playHistoryDao 播放历史 Dao，记录/更新播放进度
  */
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val player: NxPlayer,
-    private val playbackRequestHolder: PlaybackRequestHolder,
+    private val requestStore: ScreenRequestStore,
     private val playHistoryDao: PlayHistoryDao,
     private val mediaLibraryDao: MediaLibraryDao,
     private val storageFactory: StorageFactory,
-    private val playlistHolder: PlaylistHolder,
     private val thumbnailManager: ThumbnailManager,
     private val audioPlaybackManager: AudioPlaybackManager,
     private val downloadManager: com.nichx.niplayer.storage.download.DownloadManager,
@@ -1013,14 +1015,14 @@ class PlayerViewModel @Inject constructor(
         // 缩放档位持久化：把恢复出的档位同步给内核，避免 UI 状态与内核状态不一致
         player.setVideoScaleMode(SCALE_MODES[_scaleIndex.value])
 
-        playlistHolder.consume()?.let { (items, startIndex) ->
+        requestStore.consume<PlaylistSnapshot>()?.let { (items, startIndex) ->
             if (items.isNotEmpty() && startIndex in items.indices) {
                 _playlist.value = items
                 _currentIndex.value = startIndex
             }
         }
 
-        playbackRequestHolder.consume()?.let { request ->
+        requestStore.consume<PlaybackRequest>()?.let { request ->
             applyPlaybackRequest(request)
         } ?: run {
             // 从 MusicBar 切回全屏：无新播放请求，但音频仍在后台播放。
@@ -1092,13 +1094,13 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-        // 订阅 PlaylistHolder 的流，接收 PlayStarter 延迟异步构造的播放列表
+        // 订阅播放列表槽位，接收后台延迟异步构造的播放列表
         // （SMB/WebDAV 大目录 listFiles 较慢），避免首页/历史恢复播放时连播列表丢失。
         viewModelScope.launch {
-            playlistHolder.playlistFlow.collect { update ->
+            requestStore.observe<PlaylistSnapshot>().collect { update ->
                 val (items, startIndex) = update ?: return@collect
                 applyLatePlaylist(items, startIndex)
-                playlistHolder.clear()
+                requestStore.clear<PlaylistSnapshot>()
             }
         }
     }
@@ -1198,7 +1200,7 @@ class PlayerViewModel @Inject constructor(
      * 有新请求则接手播放并返回 true；无请求返回 false，调用方保持现状。
      */
     fun playPendingRequestIfAny(): Boolean {
-        val request = playbackRequestHolder.consume() ?: return false
+        val request = requestStore.consume<PlaybackRequest>() ?: return false
         applyPlaybackRequest(request)
         return true
     }
@@ -1256,7 +1258,7 @@ class PlayerViewModel @Inject constructor(
      * 从 MusicBar 切回全屏时恢复 UI 状态。
      *
      * 场景：全屏播放器 → 切到 MusicBar（ViewModel 销毁，onCleared 置空回调）→ 点击
-     * MusicBar 回全屏（ViewModel 重建，但 playbackRequestHolder 请求已消费，play()
+     * MusicBar 回全屏（ViewModel 重建，但播放请求槽位已消费，play()
      * 分支不执行）。此时音频仍由单例 AudioPlaybackManager 在后台播放，本方法从单例
      * 恢复播放列表/当前索引并重注册回调；切歌本身由 Manager 自管，无需重建会话。
      */

@@ -4,6 +4,8 @@ import com.nichx.niplayer.feature.home.library.storageFileComparator
 import android.content.Context
 import com.nichx.niplayer.common.media.MediaFileTypes
 import com.nichx.niplayer.common.coroutine.AppCoroutineScope
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.datastore.FileBrowserSettings
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.database.dao.MediaLibraryDao
@@ -14,9 +16,8 @@ import com.nichx.niplayer.database.enums.MediaType
 import com.nichx.niplayer.player.kernel.HistoryDescriptor
 import com.nichx.niplayer.player.kernel.MediaSourceBuilder
 import com.nichx.niplayer.player.kernel.PlaybackRequest
-import com.nichx.niplayer.player.kernel.PlaybackRequestHolder
-import com.nichx.niplayer.player.kernel.PlaylistHolder
 import com.nichx.niplayer.player.kernel.PlaylistItem
+import com.nichx.niplayer.player.kernel.PlaylistSnapshot
 import com.nichx.niplayer.player.kernel.isAudioFile
 import com.nichx.niplayer.storage.AbstractStorageFile
 import com.nichx.niplayer.storage.Storage
@@ -43,8 +44,7 @@ import javax.inject.Singleton
 class HistoryStartProvider @Inject constructor(
     private val storageFactory: StorageFactory,
     private val mediaLibraryDao: MediaLibraryDao,
-    private val playbackRequestHolder: PlaybackRequestHolder,
-    private val playlistHolder: PlaylistHolder,
+    private val requestStore: ScreenRequestStore,
     private val appScope: AppCoroutineScope,
     private val thumbnailManager: ThumbnailManager,
     @ApplicationContext private val context: Context,
@@ -53,7 +53,7 @@ class HistoryStartProvider @Inject constructor(
     /**
      * 从播放历史恢复播放。
      *
-     * @return [PlayStartResult.Success] 表示 PlaybackRequest 已写入 Holder，ViewModel 应 emit 导航事件；
+     * @return [PlayStartResult.Success] 表示 PlaybackRequest 已写入请求槽位，ViewModel 应 emit 导航事件；
      *   [PlayStartResult.Error] 表示恢复失败，ViewModel 应 emit 错误提示
      */
     suspend fun startFromHistory(history: PlayHistoryEntity): PlayStartResult {
@@ -90,11 +90,11 @@ class HistoryStartProvider @Inject constructor(
                 PrePlayAspectReader.read(context, thumbnailManager, storage, storageId, file)
             } else null
 
-            // BUG-22 修复：先 set Holder 再 build playlist。
-            // 原实现先 buildAndSetPlaylist（可能耗时 1-3 秒列 SMB 大目录）再 set Holder，
-            // 期间 UI 不导航到播放页，用户看到长时间转圈。改为先 set Holder 让 UI 立即导航，
+            // BUG-22 修复：先写入请求槽位再 build playlist。
+            // 原实现先 buildAndSetPlaylist（可能耗时 1-3 秒列 SMB 大目录）再写入请求，
+            // 期间 UI 不导航到播放页，用户看到长时间转圈。改为先写入请求让 UI 立即导航，
             // playlist 在后台异步构造（失败不影响播放，仅丢失连播能力）。
-            playbackRequestHolder.set(
+            requestStore.put(
                 PlaybackRequest(
                     source = source,
                     title = history.videoName,
@@ -121,7 +121,7 @@ class HistoryStartProvider @Inject constructor(
             // BUG-21 修复：按 history.videoName 扩展名判断音/视频类型，相应过滤。
             // 原实现固定 isVideoFile 过滤，从历史恢复音频时 playlist 为空，连播按钮禁用。
             // playlist 在后台异步构造（不阻塞返回），大目录 SMB/WebDAV listFiles 可能耗时 1-3 秒。
-            // buildAndSetPlaylist 内部 set playlistHolder，player 开始播放时不依赖 playlist 立即可用
+            // buildAndSetPlaylist 内部写入播放列表槽位，player 开始播放时不依赖 playlist 立即可用
             // （失败不影响播放，仅丢失连播能力）。
             // O-13：使用注入的 AppCoroutineScope 替代游离 CoroutineScope(Dispatchers.IO)
             appScope.launch {
@@ -142,7 +142,7 @@ class HistoryStartProvider @Inject constructor(
      * BUG-21 修复：按 [isAudio] 参数过滤音频或视频文件，与 [StorageFileViewModel.buildPlaylist]
      * 逻辑一致。原实现固定 isVideoFile 过滤，音频历史恢复后 playlist 为空。
      *
-     * BUG-22 修复：本方法在 [playbackRequestHolder.set] 之后调用，失败不影响播放启动。
+     * BUG-22 修复：本方法在 [ScreenRequestStore.put] 写入请求之后调用，失败不影响播放启动。
      *
      * @param isAudio true 过滤音频文件，false 过滤视频文件
      */
@@ -187,7 +187,7 @@ class HistoryStartProvider @Inject constructor(
                 }
             val startIndex = items.indexOfFirst { it.filePath == currentFile.path }
             if (startIndex >= 0) {
-                playlistHolder.set(items, startIndex)
+                requestStore.put(PlaylistSnapshot(items, startIndex))
             }
         } catch (e: CancellationException) {
             throw e
@@ -237,7 +237,7 @@ class HistoryStartProvider @Inject constructor(
             val initialAspectRatio = if (!isAudio && PlayerSettings.orientationMode == 2) {
                 PrePlayAspectReader.read(context, thumbnailManager, storage, item.libraryId, file)
             } else null
-            playbackRequestHolder.set(
+            requestStore.put(
                 PlaybackRequest(
                     source = source,
                     title = item.name,

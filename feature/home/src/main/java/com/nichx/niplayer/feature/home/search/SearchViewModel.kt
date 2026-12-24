@@ -9,10 +9,11 @@ import com.nichx.niplayer.database.dao.PlayHistoryDao
 import com.nichx.niplayer.database.dao.QuickAccessDao
 import com.nichx.niplayer.database.entity.PlayHistoryEntity
 import com.nichx.niplayer.common.media.MediaFileTypes
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.home.PlayStartResult
 import com.nichx.niplayer.feature.home.PlayStarter
 import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequest
-import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequestHolder
 import com.nichx.niplayer.feature.home.quickaccess.QuickAccessUiItem
 import com.nichx.niplayer.thumbnail.ThumbnailManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,7 +54,7 @@ class SearchViewModel @Inject constructor(
     private val mediaLibraryDao: MediaLibraryDao,
     private val thumbnailManager: ThumbnailManager,
     private val playStarter: PlayStarter,
-    private val imageViewerRequestHolder: ImageViewerRequestHolder,
+    private val requestStore: ScreenRequestStore,
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -161,7 +162,7 @@ class SearchViewModel @Inject constructor(
                 _events.tryEmit(SearchEvent.NavigateToStorageFile(entity.libraryId, entity.storagePath))
             } else if (MediaFileTypes.isImageFile(entity.name)) {
                 // 图片走图片查看页（与文件浏览页 openImageFile 一致），目录取 storagePath 的父目录
-                imageViewerRequestHolder.set(
+                requestStore.put(
                     ImageViewerRequest(
                         storageId = entity.libraryId,
                         directoryPath = entity.storagePath.substringBeforeLast('/', missingDelimiterValue = ""),

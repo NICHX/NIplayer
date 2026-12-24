@@ -1,5 +1,8 @@
 package com.nichx.niplayer.player.kernel
 
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.consume
+import com.nichx.niplayer.common.request.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,7 +55,7 @@ class VideoSizeTest {
     }
 }
 
-class PlaylistHolderTest {
+class PlaylistSnapshotStoreTest {
 
     private val item = PlaylistItem(
         libraryId = 1,
@@ -62,42 +65,40 @@ class PlaylistHolderTest {
         fileSize = 1024L,
     )
 
-    @Test
-    fun `set 后 consume 返回列表与起始索引`() {
-        val holder = PlaylistHolder()
-        holder.set(listOf(item), startIndex = 2)
+    private val store = ScreenRequestStore()
 
-        val result = holder.consume()
-        assertEquals(listOf(item), result!!.first)
-        assertEquals(2, result.second)
+    @Test
+    fun `put 后 consume 返回列表与起始索引`() {
+        store.put(PlaylistSnapshot(listOf(item), startIndex = 2))
+
+        val result = store.consume<PlaylistSnapshot>()
+        assertEquals(listOf(item), result!!.items)
+        assertEquals(2, result.startIndex)
     }
 
     @Test
     fun `consume 只消费一次`() {
-        val holder = PlaylistHolder()
-        holder.set(listOf(item), startIndex = 0)
+        store.put(PlaylistSnapshot(listOf(item), startIndex = 0))
 
-        val first = holder.consume()
-        val second = holder.consume()
+        val first = store.consume<PlaylistSnapshot>()
+        val second = store.consume<PlaylistSnapshot>()
         assertTrue(first != null)
         assertNull(second)
     }
 
     @Test
-    fun `未 set 时 consume 返回 null`() {
-        val holder = PlaylistHolder()
-        assertNull(holder.consume())
+    fun `未 put 时 consume 返回 null`() {
+        assertNull(store.consume<PlaylistSnapshot>())
     }
 
     @Test
-    fun `重新 set 覆盖旧值`() {
-        val holder = PlaylistHolder()
-        holder.set(listOf(item), startIndex = 0)
+    fun `重新 put 覆盖旧值`() {
+        store.put(PlaylistSnapshot(listOf(item), startIndex = 0))
         val newer = item.copy(filePath = "/movies/b.mp4")
-        holder.set(listOf(newer), startIndex = 5)
+        store.put(PlaylistSnapshot(listOf(newer), startIndex = 5))
 
-        val result = holder.consume()
-        assertEquals(listOf(newer), result!!.first)
-        assertEquals(5, result.second)
+        val result = store.consume<PlaylistSnapshot>()
+        assertEquals(listOf(newer), result!!.items)
+        assertEquals(5, result.startIndex)
     }
 }

@@ -24,15 +24,15 @@ import com.nichx.niplayer.datastore.ThumbnailSettings
 import com.nichx.niplayer.common.media.ExternalMediaShare
 import com.nichx.niplayer.common.media.MediaFileTypes
 import com.nichx.niplayer.common.permission.LocalNetworkPermission
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.home.PrePlayAspectReader
 import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequest
-import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequestHolder
 import com.nichx.niplayer.player.kernel.HistoryDescriptor
 import com.nichx.niplayer.player.kernel.MediaSourceBuilder
 import com.nichx.niplayer.player.kernel.PlaybackRequest
-import com.nichx.niplayer.player.kernel.PlaybackRequestHolder
-import com.nichx.niplayer.player.kernel.PlaylistHolder
 import com.nichx.niplayer.player.kernel.PlaylistItem
+import com.nichx.niplayer.player.kernel.PlaylistSnapshot
 import com.nichx.niplayer.player.kernel.isAudioFile
 import com.nichx.niplayer.storage.AbstractStorageFile
 import com.nichx.niplayer.storage.Storage
@@ -108,7 +108,7 @@ private const val VERDICT_SCAN_CONCURRENCY = 4
  * 取代 Fragment 堆栈式目录管理。
  *
  * 播放源构造委托 [MediaSourceBuilder.buildMediaSource]（按 [Storage.createPlayUrl] 返回值
- * 分流 Http / Local / DataSource），构造好的 [NxMediaSource] 经 [PlaybackRequestHolder]
+ * 分流 Http / Local / DataSource），构造好的 [NxMediaSource] 经 [ScreenRequestStore]
  * 传递给 :feature:player。
  *
  * 播放历史（P1）：
@@ -127,9 +127,7 @@ class StorageFileViewModel @Inject constructor(
     private val mediaLibraryDao: MediaLibraryDao,
     private val playHistoryDao: PlayHistoryDao,
     private val quickAccessDao: QuickAccessDao,
-    private val playbackRequestHolder: PlaybackRequestHolder,
-    private val imageViewerRequestHolder: ImageViewerRequestHolder,
-    private val playlistHolder: PlaylistHolder,
+    private val requestStore: ScreenRequestStore,
     private val thumbnailManager: ThumbnailManager,
     private val downloadManager: DownloadManager,
     private val uploadManager: UploadManager,
@@ -2064,9 +2062,9 @@ class StorageFileViewModel @Inject constructor(
     }
 
     /**
-     * 点击视频文件：构造播放源 → 查询续播位置 → 写入 [PlaybackRequestHolder] → 通知 UI 导航。
+     * 点击视频文件：构造播放源 → 查询续播位置 → 写入 [ScreenRequestStore] → 通知 UI 导航。
      *
-     * 同时构造同目录视频文件列表写入 [PlaylistHolder]，供 PlayerViewModel 实现连播。
+     * 同时构造同目录视频文件列表写入播放列表槽位，供 PlayerViewModel 实现连播。
      */
     fun playFile(file: StorageFile) {
         val s = storage ?: return
@@ -2117,10 +2115,10 @@ class StorageFileViewModel @Inject constructor(
                 val playlist = buildPlaylist(file)
                 val startIndex = playlist.indexOfFirst { it.filePath == file.path }
                 if (startIndex >= 0) {
-                    playlistHolder.set(playlist, startIndex)
+                    requestStore.put(PlaylistSnapshot(playlist, startIndex))
                 }
 
-                playbackRequestHolder.set(
+                requestStore.put(
                     PlaybackRequest(
                         source = source,
                         title = file.name,
@@ -2183,14 +2181,14 @@ class StorageFileViewModel @Inject constructor(
     }
 
     /**
-     * 点击图片文件：写入 [ImageViewerRequestHolder] → 通知 UI 导航到图片查看页。
+     * 点击图片文件：写入图片查看请求槽位 → 通知 UI 导航到图片查看页。
      *
      * 携带 storageId + 当前目录路径 + 点击的文件路径，[com.nichx.niplayer.feature.home
      * .imageviewer.ImageViewerViewModel] 据此重建 Storage 并列出同目录所有图片。
      */
     fun openImageFile(file: StorageFile) {
         val library = currentLibrary ?: return
-        imageViewerRequestHolder.set(
+        requestStore.put(
             ImageViewerRequest(
                 storageId = library.id,
                 directoryPath = _uiState.value.currentPath,

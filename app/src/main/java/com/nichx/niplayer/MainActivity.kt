@@ -82,6 +82,8 @@ import com.nichx.niplayer.feature.home.homeNavGraph
 import com.nichx.niplayer.feature.home.rememberHomeNavGraphState
 import com.nichx.niplayer.feature.home.update.UpdateHost
 import com.nichx.niplayer.feature.player.playerNavGraph
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.player.AudioPlaybackManager
 import com.nichx.niplayer.feature.player.MusicBar
 import com.nichx.niplayer.feature.player.PlayerActivity
@@ -89,7 +91,6 @@ import com.nichx.niplayer.navigation.NiNavHost
 import com.nichx.niplayer.navigation.Routes
 import com.nichx.niplayer.player.kernel.NxMediaSource
 import com.nichx.niplayer.player.kernel.PlaybackRequest
-import com.nichx.niplayer.player.kernel.PlaybackRequestHolder
 import com.nichx.niplayer.player.kernel.isAudioFile
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -101,7 +102,7 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var appMessageController: AppMessageController
 
-    @Inject lateinit var playbackRequestHolder: PlaybackRequestHolder
+    @Inject lateinit var requestStore: ScreenRequestStore
 
     /**
      * 被其他软件调用时暂存的待播放媒体。
@@ -308,7 +309,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(pendingExternalMedia) {
                     val media = pendingExternalMedia ?: return@LaunchedEffect
                     pendingExternalMedia = null
-                    playbackRequestHolder.set(
+                    requestStore.put(
                         PlaybackRequest(
                             source = NxMediaSource.Local(
                                 uri = media.uri,

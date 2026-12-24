@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nichx.niplayer.database.dao.MediaLibraryDao
 import com.nichx.niplayer.common.media.MediaFileTypes
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.peek
 import com.nichx.niplayer.datastore.ExperimentalSettings
 import com.nichx.niplayer.player.kernel.MediaSourceBuilder
 import com.nichx.niplayer.player.kernel.NxPlayer
@@ -33,7 +35,7 @@ import javax.inject.Inject
 /**
  * 图片查看页 ViewModel。
  *
- * 从 [ImageViewerRequestHolder] 读取请求（不消费，可安全重建），重建 Storage 实例并列出
+ * 从 [ScreenRequestStore] 读取 [ImageViewerRequest]（peek 不消费，可安全重建），重建 Storage 实例并列出
  * 同目录下的媒体文件，供 [ImageViewerScreen] 的 HorizontalPager 横向滑动浏览。
  *
  * **图片+视频混合浏览**（[ExperimentalSettings.viewerVideoEnabled] 开启时）：
@@ -46,7 +48,7 @@ import javax.inject.Inject
  *
  * SMB 的 ByteArray 通过 [LruCache] 缓存（上限 32MB，按字节大小淘汰），避免反复网络请求。
  *
- * @param holder 跨模块传递的图片查看请求持有者
+ * @param requestStore 跨页请求的统一持有者（读取图片查看请求）
  * @param storageFactory 存储协议工厂，重建 Storage 实例
  * @param mediaLibraryDao 读取存储源配置
  * @param player 内嵌视频播放内核（未加 @Singleton，本 ViewModel 独占一个实例）
@@ -55,7 +57,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ImageViewerViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val holder: ImageViewerRequestHolder,
+    private val requestStore: ScreenRequestStore,
     private val storageFactory: StorageFactory,
     private val mediaLibraryDao: MediaLibraryDao,
     private val player: NxPlayer,
@@ -106,9 +108,9 @@ class ImageViewerViewModel @Inject constructor(
         loadImages()
     }
 
-    /** 从 Holder 读取请求（不消费，ViewModel 可安全重建），重建 Storage，列出目录媒体。 */
+    /** 从请求槽位读取（peek 不消费，ViewModel 可安全重建），重建 Storage，列出目录媒体。 */
     private fun loadImages() {
-        val request = holder.peek() ?: run {
+        val request = requestStore.peek<ImageViewerRequest>() ?: run {
             _uiState.update { it.copy(isLoading = false, error = context.getString(R.string.image_viewer_invalid_request)) }
             return
         }

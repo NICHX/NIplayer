@@ -9,10 +9,11 @@ import com.nichx.niplayer.database.dao.QuickAccessDao
 import com.nichx.niplayer.database.entity.QuickAccessEntity
 import com.nichx.niplayer.common.media.MediaFileTypes
 import com.nichx.niplayer.common.media.MediaFileTypes.isImageFile
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.home.PlayStartResult
 import com.nichx.niplayer.feature.home.PlayStarter
 import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequest
-import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequestHolder
 import com.nichx.niplayer.storage.StorageFactory
 import com.nichx.niplayer.thumbnail.RemoteThumbnailRequest
 import com.nichx.niplayer.thumbnail.ThumbnailManager
@@ -48,7 +49,7 @@ import javax.inject.Inject
  * 打开逻辑：
  * - 文件夹 → emit [QuickAccessEvent.NavigateToStorageFile]，由 UI 跳转文件浏览页
  *   （当前仅跳到存储源根目录，深层定位待 Storage.pathFile 增强后补齐）
- * - 图片 → 写入 [ImageViewerRequestHolder]，emit [QuickAccessEvent.NavigateToImageViewer]，
+ * - 图片 → 写入图片查看请求槽位，emit [QuickAccessEvent.NavigateToImageViewer]，
  *   由 UI 跳转图片查看页
  * - 其余文件 → 委托 [PlayStarter.startFromQuickAccess] 构造 PlaybackRequest，emit
  *   [QuickAccessEvent.NavigateToPlayer]
@@ -63,7 +64,7 @@ class QuickAccessViewModel @Inject constructor(
     private val playStarter: PlayStarter,
     private val storageFactory: StorageFactory,
     private val thumbnailManager: ThumbnailManager,
-    private val imageViewerRequestHolder: ImageViewerRequestHolder,
+    private val requestStore: ScreenRequestStore,
 ) : ViewModel() {
 
     /** 快速访问列表，关联存储源显示名；WhileSubscribed(5000) 避免配置变更重启 Flow。 */
@@ -247,7 +248,7 @@ class QuickAccessViewModel @Inject constructor(
                 _events.tryEmit(QuickAccessEvent.NavigateToStorageFile(entity.libraryId, entity.storagePath))
             } else if (isImageFile(entity.name)) {
                 // 图片走图片查看页（与文件浏览页 openImageFile 一致），目录取 storagePath 的父目录
-                imageViewerRequestHolder.set(
+                requestStore.put(
                     ImageViewerRequest(
                         storageId = entity.libraryId,
                         directoryPath = entity.storagePath.substringBeforeLast('/', missingDelimiterValue = ""),

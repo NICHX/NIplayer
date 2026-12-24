@@ -41,9 +41,11 @@ dependencies {
     implementation(project(":core:common"))
 
     // 模块依赖
-    // api：Storage.library 返回 MediaLibraryEntity，依赖 :core:storage 的模块
-    // （如 :player:kernel 的 MediaSourceBuilder）需要访问该类型
-    api(project(":core:database"))
+    // implementation：MediaLibraryEntity 是 :core:storage 的内部实现细节（协议配置来源），
+    // 不应经 api 传递暴露给 :player:kernel 等不依赖 Room 的模块。
+    // 需要实体类型的模块（feature / thumbnail / app）各自声明 :core:database 依赖；
+    // 内核读取存储源 ID 改用 Storage.libraryId。
+    implementation(project(":core:database"))
     // VideoScanner 读取 VideoExtensionSettings 判断视频扩展名
     implementation(project(":core:datastore"))
     // 共享 :core:network 的 OkHttpClient（WebDavStorage 注入）

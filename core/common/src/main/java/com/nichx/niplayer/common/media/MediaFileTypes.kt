@@ -3,7 +3,7 @@ package com.nichx.niplayer.common.media
 /**
  * 媒体文件类型判断（基于扩展名）。
  *
- * BUG-1 修复：v2 原存在三套独立的扩展名表（`:player:kernel` 的 PlaybackRequestHolder 内部
+ * BUG-1 修复：v2 原存在三套独立的扩展名表（`:player:kernel` 的播放请求载体内部
  * private、`:feature:home` 的 `MediaFileTypes`、`:core:thumbnail` 的 `VIDEO_EXTENSIONS`），
  * 其中 `amr`/`m4s`/`vob`/`f4v`/`m2ts` 在不同表里存在性不一致，导致：
  * - `.amr`/`.m4s` 文件路由到错误的播放页（AudioPlayerScreen vs PlayerScreen）

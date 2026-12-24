@@ -10,7 +10,7 @@ import android.content.Intent
  *
  * 桥接 [PlayerActivity]/[PlayerViewModel]（拥有视频 NxPlayer、切歌命令、标题）与
  * 前台服务 [VideoBgPlaybackService]（建 MediaSession + 媒体通知转发命令）。
- * 采用全局对象通信先例（PlaybackRequestHolder 同思路），服务与 Activity 写同一来源。
+ * 采用进程内共享状态先例（与跨页请求槽位 ScreenRequestStore 同思路），服务与 Activity 写同一来源。
  *
  * 进入后台模式：[enter] 填入当前播放内核与命令回调并置 [active] = true；
  * 退出后台（回前台 / ViewModel 销毁）：[clear] 清引用并置 [active] = false，

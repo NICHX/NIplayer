@@ -1,23 +1,22 @@
 package com.nichx.niplayer.player.kernel
 
 import com.nichx.niplayer.common.media.MediaFileTypes
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * 一次播放请求的载体。
  *
  * 由文件浏览页（:feature:home 的 StorageFileViewModel）在用户点击视频文件时构造，
- * 经 [PlaybackRequestHolder] 传递给播放页（:feature:player 的 PlayerViewModel）消费。
+ * 经 [com.nichx.niplayer.common.request.ScreenRequestStore] 传递给播放页
+ * （:feature:player 的 PlayerViewModel）消费。
  *
  * 持有已构造完成的 [NxMediaSource]——对于 SMB 协议，[NxMediaSource.DataSource]
  * 含不可序列化的 [androidx.media3.datasource.DataSource.Factory]（[com.nichx.niplayer
  * .storage.datasource.StorageDataSource.Factory]），无法通过 Compose Navigation
- * 路由参数传递，故采用持有者模式。
+ * 路由参数传递，故采用跨页请求槽位模式。
  *
- * 替代全局单例的请求传递方式，改进点：
- * - Hilt @Singleton 管理生命周期，类型安全
- * - [PlaybackRequestHolder.consume] 取出后立即清空，避免跨会话残留
+ * 改进点：
+ * - 经 [com.nichx.niplayer.common.request.ScreenRequestStore] 类型安全存取
+ * - 消费者 consume 取出后立即清空，避免跨会话残留
  * - [isAudio] 由生产者按文件扩展名预判，各入口据此直接分流到视频/音频播放页
  *
  * @param source 已就绪的播放源（Http / Local / DataSource）
@@ -48,8 +47,9 @@ data class PlaybackRequest(
  * （缺 `amr`，且曾误含 `m4s`）。改为委托到
  * [com.nichx.niplayer.common.media.MediaFileTypes.isAudioFile]，扩展名表统一管理。
  *
- * 各入口据此 [isAudio] 决定路由到 [com.nichx.niplayer.feature.player.PlayerScreen]
- *（视频）或 [com.nichx.niplayer.feature.player.AudioPlayerScreen]（音频）。
+ * 各入口据此 [PlaybackRequest.isAudio] 决定路由到
+ * [com.nichx.niplayer.feature.player.PlayerScreen]（视频）或
+ * [com.nichx.niplayer.feature.player.AudioPlayerScreen]（音频）。
  */
 fun isAudioFile(name: String): Boolean = MediaFileTypes.isAudioFile(name)
 
@@ -83,34 +83,3 @@ data class HistoryDescriptor(
     val fileSize: Long = 0L,
     val playlistId: Int? = null,
 )
-
-/**
- * 跨模块传递 [PlaybackRequest] 的 @Singleton 持有者。
- *
- * 生命周期：由 Hilt 管理，应用级单例。生产者（文件浏览页）[set] 后立即导航到播放页，
- * 消费者（PlayerViewModel）[consume] 后立即清空内部引用，避免泄漏。
- *
- * 线程安全：[consume] / [peek] 在主线程调用（ViewModel init / Composable），
- * [set] 在主线程调用（点击回调），[Volatile] 保证可见性。
- */
-@Singleton
-class PlaybackRequestHolder @Inject constructor() {
-
-    @Volatile
-    private var request: PlaybackRequest? = null
-
-    /** 生产者调用：缓存播放请求，随后导航到播放页。 */
-    fun set(request: PlaybackRequest) {
-        this.request = request
-    }
-
-    /** 消费者调用：取出并清空。播放页 init 时调用一次。 */
-    fun consume(): PlaybackRequest? {
-        val current = request
-        request = null
-        return current
-    }
-
-    /** 仅查看不清空（用于判断是否有待播放请求）。 */
-    fun peek(): PlaybackRequest? = request
-}

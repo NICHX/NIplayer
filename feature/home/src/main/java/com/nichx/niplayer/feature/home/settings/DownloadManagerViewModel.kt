@@ -15,12 +15,12 @@ import com.nichx.niplayer.database.enums.MediaType
 import com.nichx.niplayer.datastore.DownloadDirInfo
 import com.nichx.niplayer.datastore.DownloadSettings
 import com.nichx.niplayer.common.media.MediaFileTypes
+import com.nichx.niplayer.common.request.ScreenRequestStore
+import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequest
-import com.nichx.niplayer.feature.home.imageviewer.ImageViewerRequestHolder
 import com.nichx.niplayer.player.kernel.HistoryDescriptor
 import com.nichx.niplayer.player.kernel.NxMediaSource
 import com.nichx.niplayer.player.kernel.PlaybackRequest
-import com.nichx.niplayer.player.kernel.PlaybackRequestHolder
 import com.nichx.niplayer.storage.download.DownloadManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -59,8 +59,7 @@ class DownloadManagerViewModel @Inject constructor(
     private val downloadTaskDao: DownloadTaskDao,
     private val downloadManager: DownloadManager,
     private val mediaLibraryDao: MediaLibraryDao,
-    private val playbackRequestHolder: PlaybackRequestHolder,
-    private val imageViewerRequestHolder: ImageViewerRequestHolder,
+    private val requestStore: ScreenRequestStore,
 ) : ViewModel() {
 
     private data class SpeedInfo(
@@ -202,9 +201,9 @@ class DownloadManagerViewModel @Inject constructor(
     /**
      * 打开已下载完成的文件。
      *
-     * - 视频文件 → 通过 [PlaybackRequestHolder] 在本应用内播放
-     * - 音频文件 → 通过 [PlaybackRequestHolder] 在本应用内播放
-     * - 图片文件 → 通过 [ImageViewerRequestHolder] 在本应用内查看
+     * - 视频文件 → 写入播放请求槽位，在本应用内播放
+     * - 音频文件 → 写入播放请求槽位，在本应用内播放
+     * - 图片文件 → 写入图片查看请求槽位，在本应用内查看
      * - 其他文件 → 调用系统 Intent
      */
     fun openDownloadFile(task: DownloadTaskEntity) {
@@ -222,7 +221,7 @@ class DownloadManagerViewModel @Inject constructor(
     private fun openVideoInApp(task: DownloadTaskEntity) {
         val uri = resolveFileUri(task) ?: return
         val source = NxMediaSource.Local(uri = uri, mediaId = task.fileName)
-        playbackRequestHolder.set(
+        requestStore.put(
             PlaybackRequest(
                 source = source,
                 title = task.fileName,
@@ -238,7 +237,7 @@ class DownloadManagerViewModel @Inject constructor(
         val uri = resolveFileUri(task) ?: return
         val source = NxMediaSource.Local(uri = uri, mediaId = task.fileName)
         val localPath = resolveLocalFilePath(task)
-        playbackRequestHolder.set(
+        requestStore.put(
             PlaybackRequest(
                 source = source,
                 title = task.fileName,
@@ -274,7 +273,7 @@ class DownloadManagerViewModel @Inject constructor(
                 mediaLibraryDao.getByUrl(storageUrl, MediaType.EXTERNAL_STORAGE)
             }
             if (library != null) {
-                imageViewerRequestHolder.set(
+                requestStore.put(
                     ImageViewerRequest(
                         storageId = library.id,
                         directoryPath = "",
