@@ -81,6 +81,14 @@ internal class ThumbnailStore(context: Context) {
         }
     }
 
+    /** 清除无封面标记（写入用户匹配封面后调用）。 */
+    fun clearNoCover(storageId: Int, filePath: String) {
+        try {
+            noCoverMarker(storageId, filePath).delete()
+        } catch (_: Exception) {
+        }
+    }
+
     /**
      * 本地音频封面是否已过期（源文件在生成之后被改过）。
      *

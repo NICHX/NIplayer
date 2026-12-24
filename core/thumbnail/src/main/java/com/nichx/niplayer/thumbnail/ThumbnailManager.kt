@@ -66,6 +66,10 @@ class ThumbnailManager @Inject constructor(
     private val _thumbnailUpdated = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val thumbnailUpdated: SharedFlow<String> = _thumbnailUpdated.asSharedFlow()
 
+    /** 用户重新匹配音频封面事件：(storageId, filePath)，供文件浏览按文件路径精确更新封面。 */
+    private val _audioCoverUpdated = MutableSharedFlow<Pair<Int, String>>(extraBufferCapacity = 16)
+    val audioCoverUpdated: SharedFlow<Pair<Int, String>> = _audioCoverUpdated.asSharedFlow()
+
     /**
      * 固定大小的条带锁池：按缓存文件名哈希取锁，保证同一文件的生成被串行化（防重），
      * 同时避免旧实现「每个文件一个 Mutex + 事后清理」的复杂性与内存累积。
@@ -326,6 +330,28 @@ class ThumbnailManager @Inject constructor(
         store.trimIfNeeded(store.audioDir)
         result
     }
+
+    /**
+     * 写入用户手动匹配的音频封面：覆盖该曲目的音频封面缓存并通知 UI 刷新
+     * （最近播放 / 文件浏览 / 播放历史等监听 [thumbnailUpdated] 的列表会追加 `?t=` 绕过 Coil 内存缓存）。
+     *
+     * 仅在 storageId 有效时调用；无 storageId 的本地直链封面仍走播放器自身的在线封面缓存。
+     */
+    fun setMatchedAudioCover(storageId: Int, filePath: String, bytes: ByteArray): String? = runCatching {
+        if (bytes.isEmpty()) return null
+        val target = store.fileFor(store.audioDir, storageId, filePath)
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(bytes)
+            tmp.delete()
+        }
+        store.clearNoCover(storageId, filePath)
+        _thumbnailUpdated.tryEmit(target.absolutePath)
+        _audioCoverUpdated.tryEmit(storageId to filePath)
+        target.absolutePath
+    }.getOrNull()
 
     // ---------- 图片缩略图 ----------
 

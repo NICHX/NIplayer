@@ -254,6 +254,31 @@ class StorageFileViewModel @Inject constructor(
     private val _thumbnailUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val thumbnailUrls: StateFlow<Map<String, String>> = _thumbnailUrls.asStateFlow()
 
+    init {
+        // 封面/缩略图被外部更新（如播放器重新匹配封面）时，给对应条目追加 ?t= 触发重组并绕过 Coil 内存缓存
+        viewModelScope.launch {
+            thumbnailManager.thumbnailUpdated.collect { updatedPath ->
+                val cleanPath = updatedPath.substringBefore("?t=")
+                val entry = _thumbnailUrls.value.entries.find {
+                    it.value.substringBefore("?t=") == cleanPath
+                }
+                if (entry != null) {
+                    _thumbnailUrls.update {
+                        it + (entry.key to "$cleanPath?t=${System.currentTimeMillis()}")
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            thumbnailManager.audioCoverUpdated.collect { (sid, filePath) ->
+                val coverPath = thumbnailManager.getCachedAudioCoverPath(sid, filePath) ?: return@collect
+                _thumbnailUrls.update {
+                    it + (filePath to "$coverPath?t=${System.currentTimeMillis()}")
+                }
+            }
+        }
+    }
+
     /** 本次目录加载内已判定「不必重试」的路径（如远程凭证错误、无可用索引导致取帧不可行），仅用于跳过重复尝试。 */
     private val _noRetryPaths = MutableStateFlow<Set<String>>(emptySet())
 

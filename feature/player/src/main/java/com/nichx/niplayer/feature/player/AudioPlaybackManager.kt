@@ -539,7 +539,13 @@ class AudioPlaybackManager @Inject constructor(
             if (!coverUrl.isNullOrBlank() && _audioCoverPath.value == null) {
                 val coverPath = withContext(Dispatchers.IO) {
                     val bytes = downloadCoverBytes(coverUrl) ?: return@withContext null
-                    OnlineCoverStore.save(context, uniqueKey, bytes)
+                    val saved = OnlineCoverStore.save(context, uniqueKey, bytes)
+                    val sid = history.storageId
+                    val storagePath = history.storagePath
+                    if (sid != null && !storagePath.isNullOrBlank()) {
+                        thumbnailManager.setMatchedAudioCover(sid, storagePath, bytes)
+                    }
+                    saved
                 }
                 if (coverPath != null && isCurrentLoad(generation) && _audioCoverPath.value == null) {
                     updateCoverPath(coverPath)
@@ -558,7 +564,13 @@ class AudioPlaybackManager @Inject constructor(
         scope.launch {
             val path = withContext(Dispatchers.IO) {
                 val bytes = downloadCoverBytes(coverUrl) ?: return@withContext null
-                OnlineCoverStore.save(context, key, bytes, userSelected = true)
+                val saved = OnlineCoverStore.save(context, key, bytes, userSelected = true)
+                val sid = history.storageId
+                val storagePath = history.storagePath
+                if (sid != null && !storagePath.isNullOrBlank()) {
+                    thumbnailManager.setMatchedAudioCover(sid, storagePath, bytes)
+                }
+                saved
             }
             if (path == null) {
                 _coverEvents.tryEmit(context.getString(R.string.player_cover_match_failed))
@@ -1553,7 +1565,15 @@ class AudioPlaybackManager @Inject constructor(
         val url = lyricsSearchService.searchCover(query) ?: return null
         val bytes = downloadCoverBytes(url) ?: return null
         val path = OnlineCoverStore.save(context, key, bytes)
-        if (path == null) coverMissKeys.remove(key)
+        if (path != null) {
+            val sid = history.storageId
+            val storagePath = history.storagePath
+            if (sid != null && !storagePath.isNullOrBlank()) {
+                thumbnailManager.setMatchedAudioCover(sid, storagePath, bytes)
+            }
+        } else {
+            coverMissKeys.remove(key)
+        }
         return path
     }
 

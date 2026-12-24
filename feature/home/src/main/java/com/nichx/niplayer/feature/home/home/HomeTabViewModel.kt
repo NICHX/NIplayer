@@ -263,14 +263,24 @@ class HomeTabViewModel @Inject constructor(
         viewModelScope.launch {
             thumbnailManager.thumbnailUpdated.collect { updatedPath ->
                 val cleanPath = updatedPath.substringBefore("?t=")
+                val now = System.currentTimeMillis()
                 val entry = _thumbnailUrls.value.entries.find {
                     it.value.substringBefore("?t=") == cleanPath
                 }
                 if (entry != null) {
                     _thumbnailUrls.update {
-                        it + (entry.key to "$cleanPath?t=${System.currentTimeMillis()}")
+                        it + (entry.key to "$cleanPath?t=$now")
                     }
-                } else {
+                }
+                val qaEntry = _qaThumbnailUrls.value.entries.find {
+                    it.value.substringBefore("?t=") == cleanPath
+                }
+                if (qaEntry != null) {
+                    _qaThumbnailUrls.update {
+                        it + (qaEntry.key to "$cleanPath?t=$now")
+                    }
+                }
+                if (entry == null && qaEntry == null) {
                     // 该缩略图此前无任何映射：首次生成，或 HDR/杜比视频退出播放后需重新取帧、
                     // 生成完成时首页已扫描过一遍缓存（生成晚于扫描）。此时补挂新缓存，否则缩略图
                     // 不会自动出现在首页，需手动下拉刷新。

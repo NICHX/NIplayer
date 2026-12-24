@@ -101,6 +101,23 @@ class QuickAccessViewModel @Inject constructor(
     val qaThumbnailUrls: StateFlow<Map<String, String>> = _qaThumbnailUrls.asStateFlow()
 
     init {
+        // 封面被外部更新（如播放器重新匹配封面）时给对应条目加 ?t= 绕过 Coil 内存缓存
+        viewModelScope.launch {
+            thumbnailManager.thumbnailUpdated.collect { updatedPath ->
+                val cleanPath = updatedPath.substringBefore("?t=")
+                val entry = _qaThumbnailUrls.value.entries.find {
+                    it.value.substringBefore("?t=") == cleanPath
+                }
+                if (entry != null) {
+                    _qaThumbnailUrls.update {
+                        it + (entry.key to "$cleanPath?t=${System.currentTimeMillis()}")
+                    }
+                }
+            }
+        }
+    }
+
+    init {
         viewModelScope.launch {
             items.collect { items ->
                 // 缩略图 key 使用「库 id + 存储相对路径」组合，避免不同存储源下同名路径互相覆盖
