@@ -2,6 +2,10 @@ package com.nichx.niplayer.feature.home.imageviewer
 
 import com.nichx.niplayer.feature.home.R
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,11 +15,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -51,8 +57,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,11 +75,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,8 +97,13 @@ import coil3.request.ImageRequest
 import com.nichx.niplayer.common.media.MediaFileTypes
 import com.nichx.niplayer.player.kernel.PlaybackState
 import com.nichx.niplayer.storage.StorageFile
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 媒体查看页：全屏浏览同一目录下的图片与视频，支持双指缩放、双击缩放、左右滑动。
@@ -113,34 +133,69 @@ fun ImageViewerScreen(
     viewModel: ImageViewerViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // 浏览界面浮层（顶栏 + 页码）：轻点图片切换显隐
+    var chromeVisible by rememberSaveable { mutableStateOf(true) }
+    var pageTitle by remember { mutableStateOf("") }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
     ) {
+        val error = uiState.error
         when {
             uiState.isLoading -> LoadingIndicator()
-            uiState.error != null -> ErrorText(uiState.error!!)
+            error != null -> ErrorText(error)
             uiState.media.isNotEmpty() -> MediaPager(
                 media = uiState.media,
                 initialPosition = uiState.initialPosition,
                 viewModel = viewModel,
+                chromeVisible = chromeVisible,
+                onToggleChrome = { chromeVisible = !chromeVisible },
+                onShowChrome = { chromeVisible = true },
+                onPageTitleChange = { pageTitle = it },
             )
         }
 
-        // 顶栏返回按钮（半透明；加 statusBarsPadding 避开系统状态栏点按/滚顶手势，否则点不到）
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(8.dp),
+        // 顶栏：渐变遮罩 + 返回 + 当前文件名，随 chrome 一起显隐
+        AnimatedVisibility(
+            visible = chromeVisible,
+            enter = fadeIn(tween(CHROME_FADE_MS)),
+            exit = fadeOut(tween(CHROME_FADE_MS)),
+            modifier = Modifier.align(Alignment.TopStart),
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.back),
-                tint = Color.White,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent),
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back),
+                        tint = Color.White,
+                    )
+                }
+                if (pageTitle.isNotEmpty()) {
+                    Text(
+                        text = pageTitle,
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -180,19 +235,38 @@ private fun MediaPager(
     media: List<StorageFile>,
     initialPosition: Int,
     viewModel: ImageViewerViewModel,
+    chromeVisible: Boolean,
+    onToggleChrome: () -> Unit,
+    onShowChrome: () -> Unit,
+    onPageTitleChange: (String) -> Unit,
 ) {
     // key 包裹：media 加载完成后重建 PagerState，使 initialPage 生效
     key(media.size, initialPosition) {
         val pagerState = rememberPagerState(initialPage = initialPosition) { media.size }
+        val currentFile = media.getOrNull(pagerState.currentPage)
+        val currentIsVideo = currentFile != null && MediaFileTypes.isVideoFile(currentFile.name)
+
+        LaunchedEffect(pagerState.currentPage, media) {
+            onPageTitleChange(media.getOrNull(pagerState.currentPage)?.name.orEmpty())
+        }
+        LaunchedEffect(pagerState.currentPage, currentIsVideo) {
+            // 视频页需要顶栏返回按钮与底部控制面板同时可见
+            if (currentIsVideo) onShowChrome()
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            HorizontalPager(state = pagerState) { page ->
+            HorizontalPager(
+                state = pagerState,
+                // 预组合相邻页：提前发起图片加载，滑动时不再停在加载指示器上
+                beyondViewportPageCount = 1,
+            ) { page ->
                 val file = media[page]
                 if (MediaFileTypes.isVideoFile(file.name)) {
                     if (page == pagerState.currentPage) {
                         VideoPlayerLayer(
                             file = file,
                             viewModel = viewModel,
+                            onShowChrome = onShowChrome,
                         )
                     } else {
                         VideoThumbnailPage(
@@ -204,23 +278,30 @@ private fun MediaPager(
                     ZoomableImagePage(
                         file = file,
                         loadImage = viewModel::loadImage,
+                        onTap = onToggleChrome,
                     )
                 }
             }
 
-            val currentFile = media.getOrNull(pagerState.currentPage)
-            val currentIsVideo = currentFile != null && MediaFileTypes.isVideoFile(currentFile.name)
-
             // 底部页码指示器（多项且非视频页时显示；视频页底部由控制面板承载，避免遮挡）
-            if (media.size > 1 && !currentIsVideo) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.BottomCenter,
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                AnimatedVisibility(
+                    visible = chromeVisible && media.size > 1 && !currentIsVideo,
+                    enter = fadeIn(tween(CHROME_FADE_MS)),
+                    exit = fadeOut(tween(CHROME_FADE_MS)),
                 ) {
                     Text(
                         text = "${pagerState.currentPage + 1} / ${media.size}",
                         color = Color.White,
-                        modifier = Modifier.padding(bottom = 20.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .padding(bottom = 20.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -277,9 +358,9 @@ private fun VideoThumbnailPage(
 private fun VideoPlayerLayer(
     file: StorageFile,
     viewModel: ImageViewerViewModel,
+    onShowChrome: () -> Unit,
 ) {
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
-    val positionMs by viewModel.positionMs.collectAsStateWithLifecycle()
     val durationMs by viewModel.durationMs.collectAsStateWithLifecycle()
     val videoSize by viewModel.videoSize.collectAsStateWithLifecycle()
     val muted by viewModel.muted.collectAsStateWithLifecycle()
@@ -306,7 +387,10 @@ private fun VideoPlayerLayer(
             .background(Color.Black)
             // 轻点画面切换控件显隐（不消费拖拽，左右滑动仍可翻页）
             .pointerInput(file.path) {
-                detectTapGestures { controlsVisible = !controlsVisible }
+                detectTapGestures {
+                    controlsVisible = !controlsVisible
+                    if (controlsVisible) onShowChrome()
+                }
             },
     ) {
         BoxWithConstraints(
@@ -401,7 +485,7 @@ private fun VideoPlayerLayer(
 
                 VideoControls(
                     state = state,
-                    positionMs = positionMs,
+                    positionMsFlow = viewModel.positionMs,
                     durationMs = durationMs,
                     onTogglePlay = viewModel::togglePlayPause,
                     onSeek = viewModel::seekTo,
@@ -415,20 +499,38 @@ private fun VideoPlayerLayer(
 /**
  * 视频浮层控件：圆角磨砂面板内单行「播放/暂停 · 当前时间 · 进度条 · 总时长」。
  *
- * 进度条样式对齐完整播放器的 `PlayerProgressBar`；上一个/下一个通过左右滑动完成，故不设按钮。
+ * 进度条样式与交互对齐完整播放器：拖动中放大轨道/拇指并只更新本地预览与时间显示，
+ * 松手才落点 seek，避免拖动中反复 seek 触发缓冲。
  */
 @Composable
 private fun VideoControls(
     state: PlaybackState,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val duration = durationMs.coerceAtLeast(1L)
     val positionFraction = (positionMs.toFloat() / duration).coerceIn(0f, 1f)
     val isPlaying = state is PlaybackState.Playing
+
+    // 拖动中及松手后短暂保留目标进度：避免 seek 落地前进度条先弹回旧位置
+    var dragPreviewFraction by remember { mutableStateOf<Float?>(null) }
+    var releaseHold by remember { mutableIntStateOf(0) }
+    LaunchedEffect(releaseHold) {
+        if (releaseHold > 0) {
+            delay(VIEWER_SEEK_HOLD_MS)
+            dragPreviewFraction = null
+        }
+    }
+    val shownFraction = dragPreviewFraction ?: positionFraction
+    val shownMs = if (dragPreviewFraction != null) {
+        (shownFraction * duration).toLong()
+    } else {
+        positionMs
+    }
 
     Row(
         modifier = modifier
@@ -457,14 +559,22 @@ private fun VideoControls(
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            text = formatDuration(positionMs),
+            text = formatDuration(shownMs),
             color = Color.White.copy(alpha = 0.92f),
             style = MaterialTheme.typography.labelMedium,
         )
         Spacer(Modifier.width(8.dp))
         ViewerProgressBar(
-            positionFraction = positionFraction,
+            positionFraction = shownFraction,
             onSeek = { fraction -> onSeek((fraction * duration).toLong()) },
+            onDragFractionChange = { fraction ->
+                if (fraction != null) {
+                    dragPreviewFraction = fraction
+                    releaseHold = 0
+                } else {
+                    releaseHold++
+                }
+            },
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
@@ -477,61 +587,87 @@ private fun VideoControls(
 }
 
 /**
- * 查看器内的视频进度条，视觉对齐完整播放器的 `PlayerProgressBar`：
- * 4dp 轨道 + 主题色已播放段 + 三层圆点滑块，整体 20dp 触摸高度；按下即 seek，可拖动。
+ * 查看器内的视频进度条，视觉与交互对齐完整播放器的 `PlayerProgressBar`：
+ * 两端留白 + 4dp 轨道（按住加粗到 6dp）+ 三层圆点拇指（按住放大 1.25 倍并带光晕）；
+ * 拖动中只做本地预览，松手才回调一次 [onSeek]。
  */
 @Composable
 private fun ViewerProgressBar(
     positionFraction: Float,
     onSeek: (Float) -> Unit,
+    onDragFractionChange: (Float?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val trackHeight = 4.dp
-    val thumbRadius = 8.dp
-    val primary = MaterialTheme.colorScheme.primary
-
-    var isDragging by remember { mutableStateOf(false) }
+    val isDragging = remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf(0f) }
-    val displayFraction = if (isDragging) dragFraction else positionFraction
+    val primary = MaterialTheme.colorScheme.primary
+    val displayFraction = if (isDragging.value) dragFraction else positionFraction
+    val pressProgress by animateFloatAsState(
+        targetValue = if (isDragging.value) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "viewerProgressPress",
+    )
+    // pointerInput(Unit) 不会随重组更新闭包：回调必须取最新值
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnDragFractionChange by rememberUpdatedState(onDragFractionChange)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(trackHeight + thumbRadius * 2)
+            .height(ViewerProgressBarHeight)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    isDragging = true
-                    dragFraction = (down.position.x / size.width).coerceIn(0f, 1f)
-                    onSeek(dragFraction)
+                    val padding = ViewerThumbPadding.toPx()
+                    fun fractionOf(x: Float): Float {
+                        val trackWidth = size.width - padding * 2f
+                        if (trackWidth <= 0f) return 0f
+                        return ((x - padding) / trackWidth).coerceIn(0f, 1f)
+                    }
+                    isDragging.value = true
+                    dragFraction = fractionOf(down.position.x)
+                    currentOnDragFractionChange(dragFraction)
+                    down.consume()
+
+                    var released = false
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            isDragging = false
+                            released = true
                             break
                         }
-                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                        onSeek(dragFraction)
-                        change.consume()
+                        if (change.positionChanged()) {
+                            dragFraction = fractionOf(change.position.x)
+                            currentOnDragFractionChange(dragFraction)
+                            change.consume()
+                        }
                     }
+                    isDragging.value = false
+                    currentOnDragFractionChange(null)
+                    if (released) currentOnSeek(dragFraction)
                 }
             },
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.CenterStart)
-                .height(trackHeight),
-        ) {
-            val w = size.width
-            val h = size.height
-            val corner = h / 2
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val paddingPx = ViewerThumbPadding.toPx()
+            val trackWidth = (size.width - paddingPx * 2f).coerceAtLeast(0f)
+            val centerY = size.height / 2f
+            val trackHeight = lerp(
+                ViewerTrackHeight.toPx(),
+                ViewerTrackHeight.toPx() * 1.5f,
+                pressProgress.coerceIn(0f, 1f),
+            )
+            val corner = trackHeight / 2f
+            val trackTop = centerY - trackHeight / 2f
 
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.12f),
-                topLeft = Offset.Zero,
-                size = Size(w, h),
+                topLeft = Offset(paddingPx, trackTop),
+                size = Size(trackWidth, trackHeight),
                 cornerRadius = CornerRadius(corner, corner),
             )
 
@@ -540,30 +676,38 @@ private fun ViewerProgressBar(
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
                         colors = listOf(primary, primary),
-                        startX = 0f,
-                        endX = w * display,
+                        startX = paddingPx,
+                        endX = paddingPx + trackWidth * display,
                     ),
-                    topLeft = Offset.Zero,
-                    size = Size(w * display, h),
+                    topLeft = Offset(paddingPx, trackTop),
+                    size = Size(trackWidth * display, trackHeight),
                     cornerRadius = CornerRadius(corner, corner),
                 )
             }
 
-            val thumbX = w * display
+            val thumbCenter = Offset(paddingPx + trackWidth * display, centerY)
+            val thumbScale = 1f + 0.25f * pressProgress
+            if (pressProgress > 0f) {
+                drawCircle(
+                    color = primary.copy(alpha = 0.18f * pressProgress.coerceIn(0f, 1f)),
+                    radius = 8.dp.toPx() * thumbScale * 1.8f,
+                    center = thumbCenter,
+                )
+            }
             drawCircle(
                 color = Color.White,
-                radius = thumbRadius.toPx() - 1.dp.toPx(),
-                center = Offset(thumbX, h / 2f),
+                radius = 7.dp.toPx() * thumbScale,
+                center = thumbCenter,
             )
             drawCircle(
                 color = primary,
-                radius = thumbRadius.toPx() - 2.dp.toPx(),
-                center = Offset(thumbX, h / 2f),
+                radius = 6.dp.toPx() * thumbScale,
+                center = thumbCenter,
             )
             drawCircle(
                 color = Color.White,
-                radius = (thumbRadius - 3.dp).toPx(),
-                center = Offset(thumbX, h / 2f),
+                radius = 5.dp.toPx() * thumbScale,
+                center = thumbCenter,
             )
         }
     }
@@ -608,65 +752,153 @@ private fun Modifier.frostPanel(shape: RoundedCornerShape): Modifier = this
  * 单页可缩放图片。
  *
  * 手势优先级：
- * 1. [detectTapGestures]（双击缩放）— 先处理，不消费单指拖拽事件
- * 2. [awaitEachGesture]（双指缩放 + 单指平移）— scale > 1 时消费 pan 事件阻止 Pager 切页
+ * 1. [detectTapGestures]：单击切换浏览浮层（[onTap]），双击在 1x / [DOUBLE_TAP_SCALE] 间以双击点为锚点缩放
+ * 2. [awaitEachGesture]：双指缩放以两指中心为锚点，缩放 > 1x 时单指平移，平移/缩放均限制在图片边界内
+ *
+ * 缩放/平移状态在 [graphicsLayer] 的 lambda 中延迟读取，避免每一帧手势都触发整页重组。
+ * Coil 请求按 [imageModel] remember，避免重组时反复重建请求打断加载。
  */
 @Composable
 private fun ZoomableImagePage(
     file: StorageFile,
     loadImage: suspend (StorageFile) -> ImageModel?,
+    onTap: () -> Unit,
 ) {
     var imageModel by remember(file.path) { mutableStateOf<ImageModel?>(null) }
     var isLoading by remember(file.path) { mutableStateOf(true) }
     var loadError by remember(file.path) { mutableStateOf(false) }
+    // Coil 解码/取图失败与重试（与 loadImage 失败区分：前者 imageModel 非空）
+    var decodeFailed by remember(file.path) { mutableStateOf(false) }
+    var retryKey by remember(file.path) { mutableIntStateOf(0) }
 
-    LaunchedEffect(file.path) {
+    LaunchedEffect(file.path, retryKey) {
         isLoading = true
         loadError = false
+        decodeFailed = false
         imageModel = loadImage(file)
         isLoading = false
         if (imageModel == null) loadError = true
     }
 
     var scale by remember(file.path) { mutableFloatStateOf(1f) }
-    var offsetX by remember(file.path) { mutableFloatStateOf(0f) }
-    var offsetY by remember(file.path) { mutableFloatStateOf(0f) }
+    var offset by remember(file.path) { mutableStateOf(Offset.Zero) }
+    // 图片内容尺寸（px）与视口尺寸（px），用于计算缩放后的平移边界
+    var contentSize by remember(file.path) { mutableStateOf(IntSize.Zero) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val scope = rememberCoroutineScope()
+    var zoomAnimJob by remember(file.path) { mutableStateOf<Job?>(null) }
+    val currentOnTap by rememberUpdatedState(onTap)
+
+    // 将平移限制在图片边界内：图片放大后允许拖到边缘，但不露出空白
+    fun clampOffset(newScale: Float, target: Offset): Offset {
+        val vw = viewportSize.width.toFloat()
+        val vh = viewportSize.height.toFloat()
+        if (vw <= 0f || vh <= 0f) return Offset.Zero
+        val iw = contentSize.width.toFloat()
+        val ih = contentSize.height.toFloat()
+        val (dispW, dispH) = if (iw > 0f && ih > 0f) {
+            val fit = min(vw / iw, vh / ih)
+            iw * fit to ih * fit
+        } else {
+            vw to vh
+        }
+        val maxX = ((dispW * newScale - vw) / 2f).coerceAtLeast(0f)
+        val maxY = ((dispH * newScale - vh) / 2f).coerceAtLeast(0f)
+        return Offset(
+            target.x.coerceIn(-maxX, maxX),
+            target.y.coerceIn(-maxY, maxY),
+        )
+    }
+
+    // 以 focal（视口坐标）为锚点缩放：锚点下的画面内容保持不动
+    fun zoomAround(focal: Offset, targetScale: Float): Pair<Float, Offset> {
+        val newScale = targetScale.coerceIn(1f, MAX_SCALE)
+        val ratio = newScale / scale
+        val f = Offset(focal.x - viewportSize.width / 2f, focal.y - viewportSize.height / 2f)
+        val newOffset = Offset(
+            f.x * (1f - ratio) + offset.x * ratio,
+            f.y * (1f - ratio) + offset.y * ratio,
+        )
+        return newScale to clampOffset(newScale, newOffset)
+    }
+
+    // 视口/图片尺寸变化（旋转、窗口调整）时重新约束平移，避免露白
+    LaunchedEffect(viewportSize, contentSize) {
+        offset = clampOffset(scale, offset)
+    }
 
     val context = LocalContext.current
+    // 只随数据源变化重建 Coil 请求：重组（如缩放状态）不再反复 new ImageRequest
+    val coilModel = remember(imageModel, context) {
+        when (val m = imageModel) {
+            null -> null
+            is ImageModel.Url -> {
+                if (m.headers.isEmpty()) {
+                    m.url
+                } else {
+                    val headers = NetworkHeaders.Builder()
+                        .apply { m.headers.forEach { (k, v) -> set(k, v) } }
+                        .build()
+                    ImageRequest.Builder(context)
+                        .data(m.url)
+                        .httpHeaders(headers)
+                        .build()
+                }
+            }
+            is ImageModel.Bytes -> m.bytes
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onSizeChanged { viewportSize = it }
             .pointerInput(file.path) {
                 detectTapGestures(
-                    onDoubleTap = {
-                        if (scale > 1f) {
-                            scale = 1f
-                            offsetX = 0f
-                            offsetY = 0f
-                        } else {
-                            scale = 3f
+                    onTap = { currentOnTap() },
+                    onDoubleTap = { tapOffset ->
+                        zoomAnimJob?.cancel()
+                        val targetScale = if (scale > 1.05f) 1f else DOUBLE_TAP_SCALE
+                        val (endScale, endOffset) = zoomAround(tapOffset, targetScale)
+                        val startScale = scale
+                        val startOffset = offset
+                        zoomAnimJob = scope.launch {
+                            animate(
+                                initialValue = 0f,
+                                targetValue = 1f,
+                                animationSpec = tween(DOUBLE_TAP_ANIM_MS),
+                            ) { t, _ ->
+                                val s = lerp(startScale, endScale, t)
+                                scale = s
+                                offset = clampOffset(s, Offset(lerp(startOffset.x, endOffset.x, t), lerp(startOffset.y, endOffset.y, t)))
+                            }
                         }
                     },
                 )
             }
-            // 双指缩放 + 单指平移（scale > 1 时消费事件阻止 Pager 切页）
+            // 双指缩放（以两指中心为锚点）+ 单指平移（scale > 1 时消费事件阻止 Pager 切页）
             .pointerInput(file.path) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    zoomAnimJob?.cancel()
                     do {
                         val event = awaitPointerEvent()
                         val zoom = event.calculateZoom()
                         val pan = event.calculatePan()
+                        val pressedCount = event.changes.count { it.pressed }
 
                         if (zoom != 1f) {
-                            scale = (scale * zoom).coerceIn(1f, MAX_SCALE)
+                            val focal = event.calculateCentroid(useCurrent = false)
+                            val (newScale, newOffset) = zoomAround(focal, scale * zoom)
+                            scale = newScale
+                            offset = clampOffset(newScale, newOffset + pan)
                             event.changes.forEach { it.consume() }
-                        }
-                        if (scale > 1f && pan != Offset.Zero) {
-                            offsetX += pan.x
-                            offsetY += pan.y
+                        } else if (scale > 1f && pan != Offset.Zero) {
+                            offset = clampOffset(scale, offset + pan)
+                            event.changes.forEach { it.consume() }
+                        } else if (pressedCount >= 2) {
+                            // 双指同向平移：消费事件，避免误触发 Pager 翻页
                             event.changes.forEach { it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
@@ -674,40 +906,55 @@ private fun ZoomableImagePage(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val showError = loadError || decodeFailed
         when {
             isLoading -> CircularProgressIndicator(color = Color.White)
-            loadError -> Text(stringResource(R.string.image_viewer_load_error), color = Color.White.copy(alpha = 0.7f))
-            imageModel != null -> {
-                val coilModel = when (val m = imageModel!!) {
-                    is ImageModel.Url -> {
-                        if (m.headers.isEmpty()) {
-                            m.url
-                        } else {
-                            val headers = NetworkHeaders.Builder()
-                                .apply { m.headers.forEach { (k, v) -> set(k, v) } }
-                                .build()
-                            ImageRequest.Builder(context)
-                                .data(m.url)
-                                .httpHeaders(headers)
-                                .build()
-                        }
+            showError -> Column(
+                modifier = Modifier
+                    .clickable {
+                        decodeFailed = false
+                        retryKey++
                     }
-                    is ImageModel.Bytes -> m.bytes
-                }
-
-                AsyncImage(
-                    model = coilModel,
-                    contentDescription = file.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offsetX,
-                            translationY = offsetY,
-                        ),
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.image_viewer_load_error),
+                    color = Color.White.copy(alpha = 0.7f),
                 )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.retry),
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            coilModel != null -> {
+                key(retryKey) {
+                    AsyncImage(
+                        model = coilModel,
+                        contentDescription = file.name,
+                        contentScale = ContentScale.Fit,
+                        onSuccess = { state ->
+                            val intrinsic = state.painter.intrinsicSize
+                            if (intrinsic.width > 0f && intrinsic.height > 0f) {
+                                contentSize = IntSize(
+                                    intrinsic.width.roundToInt(),
+                                    intrinsic.height.roundToInt(),
+                                )
+                            }
+                        },
+                        onError = { decodeFailed = true },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            },
+                    )
+                }
             }
         }
     }
@@ -730,8 +977,25 @@ private fun formatDuration(ms: Long): String {
 /** 最大缩放倍数。 */
 private const val MAX_SCALE = 5f
 
+/** 双击放大的目标倍数。 */
+private const val DOUBLE_TAP_SCALE = 3f
+
+/** 双击缩放动画时长（ms）。 */
+private const val DOUBLE_TAP_ANIM_MS = 220
+
 /** 视频浮层控件淡入淡出时长（ms）。 */
 private const val CONTROLS_FADE_MS = 200
 
+/** 浏览浮层（顶栏/页码）淡入淡出时长（ms）。 */
+private const val CHROME_FADE_MS = 180
+
 /** 播放中视频浮层控件自动隐藏的静置时长（ms）。 */
 private const val CONTROLS_AUTO_HIDE_MS = 3_500L
+
+/** 查看器视频进度条：触摸区高度 / 两端留白 / 静置轨道高度。 */
+private val ViewerProgressBarHeight = 24.dp
+private val ViewerThumbPadding = 10.dp
+private val ViewerTrackHeight = 4.dp
+
+/** 松手后保留拖动预览位置的时长（ms），避免 seek 落地前进度条先弹回旧位置。 */
+private const val VIEWER_SEEK_HOLD_MS = 450L
