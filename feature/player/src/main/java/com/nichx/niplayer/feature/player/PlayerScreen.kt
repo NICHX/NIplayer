@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
@@ -868,13 +869,14 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(
-        controllerVisible, state, locked,
+        controllerVisible, state, locked, seekDragging,
         showSpeedMenu, showMoreMenu, showAudioTrackMenu, showSubtitleMenu,
         showSubtitleSearch, showSubtitleStyle, showSubtitlePicker, showSleepTimerDialog,
         showMediaInfoDrawer,
         showLongPressSpeedDialog, showAbLoopDialog, showPlaylistDialog,
     ) {
-        if (controllerVisible && !locked
+        // 拖动进度条/横滑快进中不自动收起控制栏：手指停住等预览帧时控件不能消失
+        if (controllerVisible && !locked && !seekDragging
             && !showSpeedMenu && !showMoreMenu && !showAudioTrackMenu && !showSubtitleMenu
             && !showSubtitleSearch && !showSubtitleStyle && !showSubtitlePicker
             && !showSleepTimerDialog && !showMediaInfoDrawer
@@ -903,6 +905,15 @@ fun PlayerScreen(
             seekOsdText = null
             // OSD 收起时一并清掉预览帧（松手后仍保留 1.2s，与 OSD 同步消失）
             viewModel.clearSeekPreview()
+        }
+    }
+
+    LaunchedEffect(seekDragging) {
+        // 拖动进度条松手后，跟手预览气泡保留最后一帧直到收起，随后延迟释放预览帧与远程连接；
+        // 横滑快进仍由居中 OSD 的隐藏定时器负责清理
+        if (!seekDragging && seekOsdText == null) {
+            delay(1200)
+            if (!seekDragging) viewModel.clearSeekPreview()
         }
     }
 
@@ -2048,20 +2059,14 @@ fun PlayerScreen(
                     bottomEntryIds = bottomEntryIds,
                     ctrlButton = { id -> ctrlButtonUnit(id) },
                     previewFraction = seekPreviewFraction,
+                    seekPreviewFlow = viewModel.seekPreview,
+                    previewAspectRatio = videoSize.takeIf { it.isValid }?.aspectRatio ?: (16f / 9f),
                     onSeekPreview = { ms ->
-                        // 拖动进度条：复用横滑那套实时预览（居中 OSD + 画面卡），
+                        // 拖动进度条：预览由进度条自带的跟手气泡呈现（不弹居中 OSD），
                         // 拖动期间只取帧不下发 seek，松手才由 onSeek 落点。
                         seekDragging = true
                         val maxPos = durationMs.coerceAtLeast(1L)
                         val target = ms.coerceIn(0L, maxPos)
-                        val delta = target - viewModel.nxPlayer.positionMs.value
-                        seekOsdForward = delta >= 0
-                        seekOsdText = buildString {
-                            append(formatDuration(target))
-                            append('\n')
-                            append(if (delta >= 0) "+" else "-")
-                            append(formatDuration(abs(delta)))
-                        }
                         viewModel.requestSeekPreview(target)
                     },
                     onSeekPreviewEnd = {
@@ -2266,7 +2271,10 @@ fun PlayerScreen(
                 timeText = text.substringBefore('\n'),
                 deltaText = text.substringAfter('\n', ""),
                 previewFlow = viewModel.seekPreview,
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    // 横滑快进（含长按倍速后的横滑）：预览整体下移约 22% 屏高，避开画面主体
+                    .offset(y = maxHeight * 0.22f),
                 // 预览卡按实际片源宽高比渲染，避免竖屏/宽银幕片源在 16:9 里留大黑边
                 aspectRatio = videoSize.takeIf { it.isValid }?.aspectRatio ?: (16f / 9f),
             )

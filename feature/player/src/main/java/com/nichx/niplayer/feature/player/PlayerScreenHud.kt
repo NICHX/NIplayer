@@ -1,10 +1,21 @@
 package com.nichx.niplayer.feature.player
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.media.AudioManager
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -21,15 +32,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,25 +74,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
-import androidx.compose.runtime.remember
+import com.nichx.niplayer.designsystem.theme.MotionTokens
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -94,6 +118,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nichx.niplayer.player.kernel.PlaybackState
 import com.nichx.niplayer.player.kernel.PlaylistItem
@@ -104,6 +129,21 @@ import kotlin.math.abs
 
 internal val AbLoopColorA = Color(0xFFFFAB40)
 internal val AbLoopColorB = Color(0xFFFF5252)
+
+/** 进度条固定触摸区高度：拖动时轨道/拇指放大后仍完整容纳。 */
+internal val ProgressBarHeight = 24.dp
+
+/** 进度条两端留白：保证拇指在 0/1 位置与放大后都完整可见。 */
+internal val ProgressThumbPadding = 10.dp
+
+/** 静置轨道高度。 */
+private val ProgressTrackHeight = 4.dp
+
+/** 拖动时轨道加粗倍数。 */
+private const val ProgressTrackPressedScale = 1.5f
+
+/** 拖动时拇指放大倍数。 */
+private const val ProgressThumbPressedScale = 1.25f
 
 @Composable
 internal fun PlayerProgressBar(
@@ -117,20 +157,32 @@ internal fun PlayerProgressBar(
     onDragFractionChange: (Float?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val trackHeight = 4.dp
-    val thumbRadius = 8.dp
     val isDragging = remember { mutableStateOf(false) }
     var dragFraction by remember { mutableStateOf(0f) }
     val primary = MaterialTheme.colorScheme.primary
     val primaryDark = MaterialTheme.colorScheme.primary
 
     val displayFraction = if (isDragging.value) dragFraction else positionFraction
+    // 按下态动画：轨道加粗 + 拇指放大（MediumBouncy 轻微过冲回弹）
+    val pressProgress by animateFloatAsState(
+        targetValue = if (isDragging.value) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "progressPress",
+    )
+    // pointerInput(Unit) 不会随重组更新闭包：回调必须走 rememberUpdatedState 取最新值，
+    // 否则进度条首次组合时 durationMs 仍为 0，onSeek 闭包里 `durationMs > 0` 恒为 false，
+    // 松手落点被吞掉 → 拖动/点击看起来无效并跳回原位。
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnSeekFinished by rememberUpdatedState(onSeekFinished)
+    val currentOnDragFractionChange by rememberUpdatedState(onDragFractionChange)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(trackHeight + thumbRadius * 2)
-            .clip(RoundedCornerShape(trackHeight / 2))
+            .height(ProgressBarHeight)
             // 无障碍（UX-3，2026-09-22）：本进度条是自绘 Canvas + pointerInput，
             // 原先没有任何语义信息 —— TalkBack 读不出「当前进度 / 总时长」，
             // 也无法用无障碍手势调节（视障用户完全无法 seek）。
@@ -145,59 +197,75 @@ internal fun PlayerProgressBar(
                         formatDuration(durationMs)
                 }
                 setProgress { target ->
-                    onSeek(target.coerceIn(0f, 1f))
-                    onSeekFinished()
+                    currentOnSeek(target.coerceIn(0f, 1f))
+                    currentOnSeekFinished()
                     true
                 }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val padding = ProgressThumbPadding.toPx()
+                    fun fractionOf(x: Float): Float {
+                        val trackWidth = size.width - padding * 2f
+                        if (trackWidth <= 0f) return 0f
+                        return ((x - padding) / trackWidth).coerceIn(0f, 1f)
+                    }
                     isDragging.value = true
-                    dragFraction = (down.position.x / size.width).coerceIn(0f, 1f)
-                    onDragFractionChange(dragFraction)
+                    dragFraction = fractionOf(down.position.x)
+                    currentOnDragFractionChange(dragFraction)
+                    down.consume()
 
+                    var released = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull() ?: break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            isDragging.value = false
-                            // 松手才落点（拖动期间只做预览：进度条跟随 + 取帧），
-                            // 与横滑快进同一策略 —— 反复 seek 会让网络源不停 flush 进 Buffering。
-                            onDragFractionChange(null)
-                            onSeek(dragFraction)
-                            onSeekFinished()
+                            released = true
                             break
                         }
-                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                        onDragFractionChange(dragFraction)
-                        change.consume()
+                        if (change.positionChanged()) {
+                            dragFraction = fractionOf(change.position.x)
+                            currentOnDragFractionChange(dragFraction)
+                            change.consume()
+                        }
+                    }
+                    isDragging.value = false
+                    // 松手才落点（拖动期间只做预览：进度条跟随 + 取帧），
+                    // 与横滑快进同一策略 —— 反复 seek 会让网络源不停 flush 进 Buffering。
+                    // 手势被取消（指针丢失）时只清理预览，不提交 seek。
+                    currentOnDragFractionChange(null)
+                    if (released) {
+                        currentOnSeek(dragFraction)
+                        currentOnSeekFinished()
                     }
                 }
             },
     ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.CenterStart)
-                .height(trackHeight),
-        ) {
-            val w = size.width
-            val h = size.height
-            val cornerRadius = h / 2
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val paddingPx = ProgressThumbPadding.toPx()
+            val trackWidth = (size.width - paddingPx * 2f).coerceAtLeast(0f)
+            val centerY = size.height / 2f
+            val trackHeight = lerp(
+                ProgressTrackHeight.toPx(),
+                ProgressTrackHeight.toPx() * ProgressTrackPressedScale,
+                pressProgress.coerceIn(0f, 1f),
+            )
+            val cornerRadius = trackHeight / 2f
+            val trackTop = centerY - trackHeight / 2f
 
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.12f),
-                topLeft = Offset.Zero,
-                size = Size(w, h),
+                topLeft = Offset(paddingPx, trackTop),
+                size = Size(trackWidth, trackHeight),
                 cornerRadius = CornerRadius(cornerRadius, cornerRadius),
             )
 
             if (bufferedFraction > 0f) {
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.2f),
-                    topLeft = Offset.Zero,
-                    size = Size(w * bufferedFraction.coerceIn(0f, 1f), h),
+                    topLeft = Offset(paddingPx, trackTop),
+                    size = Size(trackWidth * bufferedFraction.coerceIn(0f, 1f), trackHeight),
                     cornerRadius = CornerRadius(cornerRadius, cornerRadius),
                 )
             }
@@ -206,12 +274,13 @@ internal fun PlayerProgressBar(
             if (display > 0f) {
                 val gradient = Brush.horizontalGradient(
                     colors = listOf(primaryDark, primary),
-                    startX = 0f, endX = w * display,
+                    startX = paddingPx,
+                    endX = paddingPx + trackWidth * display,
                 )
                 drawRoundRect(
                     brush = gradient,
-                    topLeft = Offset.Zero,
-                    size = Size(w * display, h),
+                    topLeft = Offset(paddingPx, trackTop),
+                    size = Size(trackWidth * display, trackHeight),
                     cornerRadius = CornerRadius(cornerRadius, cornerRadius),
                 )
             }
@@ -219,42 +288,51 @@ internal fun PlayerProgressBar(
             val a = abLoopA
             val b = abLoopB
             if (a != null && b != null && b > a && durationMs > 0) {
-                val aX = (a.toFloat() / durationMs).coerceIn(0f, 1f) * w
-                val bX = (b.toFloat() / durationMs).coerceIn(0f, 1f) * w
+                val aX = paddingPx + (a.toFloat() / durationMs).coerceIn(0f, 1f) * trackWidth
+                val bX = paddingPx + (b.toFloat() / durationMs).coerceIn(0f, 1f) * trackWidth
                 drawRoundRect(
                     color = AbLoopColorA.copy(alpha = 0.4f),
-                    topLeft = Offset(aX, 0f),
-                    size = Size((bX - aX).coerceAtLeast(2f), h),
+                    topLeft = Offset(aX, trackTop),
+                    size = Size((bX - aX).coerceAtLeast(2f), trackHeight),
                     cornerRadius = CornerRadius(cornerRadius, cornerRadius),
                 )
                 drawCircle(
                     color = AbLoopColorA,
                     radius = 4.dp.toPx(),
-                    center = Offset(aX, h / 2f),
+                    center = Offset(aX, centerY),
                 )
                 drawCircle(
                     color = AbLoopColorB,
                     radius = 4.dp.toPx(),
-                    center = Offset(bX, h / 2f),
+                    center = Offset(bX, centerY),
                 )
             }
 
-
-            val thumbX = w * display
+            val thumbX = paddingPx + trackWidth * display
+            val thumbCenter = Offset(thumbX, centerY)
+            val thumbScale = 1f + (ProgressThumbPressedScale - 1f) * pressProgress
+            // 按下时的拇指光晕
+            if (pressProgress > 0f) {
+                drawCircle(
+                    color = primary.copy(alpha = 0.18f * pressProgress.coerceIn(0f, 1f)),
+                    radius = 8.dp.toPx() * thumbScale * 1.8f,
+                    center = thumbCenter,
+                )
+            }
             drawCircle(
                 color = Color.White,
-                radius = thumbRadius.toPx() - 1.dp.toPx(),
-                center = Offset(thumbX, h / 2f),
+                radius = 7.dp.toPx() * thumbScale,
+                center = thumbCenter,
             )
             drawCircle(
                 color = primary,
-                radius = thumbRadius.toPx() - 2.dp.toPx(),
-                center = Offset(thumbX, h / 2f),
+                radius = 6.dp.toPx() * thumbScale,
+                center = thumbCenter,
             )
             drawCircle(
                 color = Color.White,
-                radius = (thumbRadius - 3.dp).toPx(),
-                center = Offset(thumbX, h / 2f),
+                radius = 5.dp.toPx() * thumbScale,
+                center = thumbCenter,
             )
         }
     }
@@ -492,6 +570,10 @@ internal fun PlayerControllerLayer(
      * 与 HUD 列/「更多」菜单互为通用，从而实现「除播放控制外任意功能可放任意位置」。
      */
     ctrlButton: @Composable (String) -> HudButtonConfig? = { null },
+    /** 拖动进度条跟手预览帧来源（由进度行叶子组件自行订阅，避免整层重组）。 */
+    seekPreviewFlow: StateFlow<Bitmap?>,
+    /** 预览气泡按片源宽高比渲染，避免竖屏/宽银幕片源留黑边。 */
+    previewAspectRatio: Float = 16f / 9f,
     /**
      * 横滑快进拖动期间的目标进度（0..1）。非空时底部进度条跟随手指预览，
      * 而不是显示真实播放位置（拖动期间不下发 seek，位置本身不动）。
@@ -710,6 +792,8 @@ internal fun PlayerControllerLayer(
                 onSeek = onSeek,
                 onSeekFinished = onSeekFinished,
                 previewFractionOverride = previewFraction,
+                seekPreviewFlow = seekPreviewFlow,
+                previewAspectRatio = previewAspectRatio,
                 onSeekPreview = onSeekPreview,
                 onSeekPreviewEnd = onSeekPreviewEnd,
             )
@@ -930,6 +1014,10 @@ private fun PlayerProgressInline(
     onSeekFinished: () -> Unit,
     /** 外部（横滑快进手势）传入的目标进度预览；非空时优先于内部拖条预览与平滑位置。 */
     previewFractionOverride: Float? = null,
+    /** 拖动进度条跟手预览帧来源。 */
+    seekPreviewFlow: StateFlow<Bitmap?>,
+    /** 预览气泡按片源宽高比渲染。 */
+    previewAspectRatio: Float = 16f / 9f,
     /** 拖动进度条时的目标位置（ms）：用于取预览帧（与横滑快进同一套实时画面预览）。 */
     onSeekPreview: (Long) -> Unit = {},
     /** 拖动进度条松手：停止取帧（保留最后一帧，由 OSD 收起时清理）。 */
@@ -937,8 +1025,11 @@ private fun PlayerProgressInline(
 ) {
     val positionMs by positionMsFlow.collectAsStateWithLifecycle()
     val bufferedMs by bufferedMsFlow.collectAsStateWithLifecycle()
+    val seekPreview by seekPreviewFlow.collectAsStateWithLifecycle()
     // 拖动进度条时记录预览位置（fraction），两侧时间跟随显示目标时间
     var dragFractionPreview by remember { mutableStateOf<Float?>(null) }
+    // 气泡退出动画期间仍需要最后一个拖动位置来定位
+    var lastDragFraction by remember { mutableFloatStateOf(0f) }
     // 松手后短暂保留拖动预览位置：seek 落点需要时间（网络源尤其），立刻清掉会让进度条
     // 先弹回旧位置、等 seek 落地后再跳过去。计数作为"重新计时"的信号。
     var releaseHold by remember { mutableIntStateOf(0) }
@@ -992,35 +1083,162 @@ private fun PlayerProgressInline(
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
         )
-        PlayerProgressBar(
-            positionFraction = if (durationMs > 0) displayPositionMs.toFloat() / durationMs else 0f,
-            bufferedFraction = if (durationMs > 0) bufferedMs.toFloat() / durationMs else 0f,
-            durationMs = durationMs,
-            abLoopA = abLoopA,
-            abLoopB = abLoopB,
-            onSeek = onSeek,
-            onSeekFinished = onSeekFinished,
-            onDragFractionChange = { fraction ->
-                if (fraction != null) {
-                    dragFractionPreview = fraction
-                    releaseHold = 0
-                    // 与横滑快进一致：拖动中只取预览帧（不下发 seek，松手才落点）
-                    if (durationMs > 0) onSeekPreview((fraction * durationMs).toLong())
-                } else {
-                    onSeekPreviewEnd()
-                    releaseHold++
-                }
-            },
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp),
-        )
+                .padding(horizontal = 8.dp)
+                .height(ProgressBarHeight),
+        ) {
+            PlayerProgressBar(
+                positionFraction = if (durationMs > 0) displayPositionMs.toFloat() / durationMs else 0f,
+                bufferedFraction = if (durationMs > 0) bufferedMs.toFloat() / durationMs else 0f,
+                durationMs = durationMs,
+                abLoopA = abLoopA,
+                abLoopB = abLoopB,
+                onSeek = onSeek,
+                onSeekFinished = onSeekFinished,
+                onDragFractionChange = { fraction ->
+                    if (fraction != null) {
+                        dragFractionPreview = fraction
+                        lastDragFraction = fraction
+                        releaseHold = 0
+                        // 与横滑快进一致：拖动中只取预览帧（不下发 seek，松手才落点）
+                        if (durationMs > 0) onSeekPreview((fraction * durationMs).toLong())
+                    } else {
+                        onSeekPreviewEnd()
+                        releaseHold++
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            // 拖动时的跟手预览气泡：预览帧 + 目标时间，跟随拇指并限制在进度条宽度内
+            val bubbleVisible = dragFractionPreview != null
+            val shownFraction = (dragFractionPreview ?: lastDragFraction).coerceIn(0f, 1f)
+            val thumbX = ProgressThumbPadding + (maxWidth - ProgressThumbPadding * 2f) * shownFraction
+            val bubbleX = (thumbX - ScrubPreviewWidth / 2f)
+                .coerceIn(0.dp, (maxWidth - ScrubPreviewWidth).coerceAtLeast(0.dp))
+            ScrubPreviewOverlay(
+                visible = bubbleVisible,
+                timeMs = (shownFraction * durationMs).toLong(),
+                preview = seekPreview,
+                aspectRatio = previewAspectRatio,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = bubbleX, y = -(ProgressBarHeight + 10.dp))
+                    // 允许气泡测出自身自然高度并向上溢出，不把进度条行撑高
+                    .wrapContentHeight(align = Alignment.Bottom, unbounded = true),
+            )
+        }
         Text(
             text = "-${formatDuration((durationMs - previewPos).coerceAtLeast(0L))}",
             color = Color.White.copy(alpha = 0.6f),
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
         )
+    }
+}
+
+/** 拖动进度条跟手预览宽度（比居中 OSD 预览卡更紧凑，避免遮挡画面主体）。 */
+private val ScrubPreviewWidth = 136.dp
+
+/** 跟手预览宽高比合理区间，极端竖屏/超宽片源不把气泡拉得过高或过扁。 */
+private const val ScrubPreviewMinAspect = 0.75f
+private const val ScrubPreviewMaxAspect = 2.6f
+
+/** 跟手预览帧之间的交叉淡入时长（ms）。 */
+private const val ScrubPreviewCrossfadeMs = 120
+
+/** 跟手预览的显隐包裹：单独成组，避免在 Row/Box 嵌套作用域里与 RowScope 重载歧义。 */
+@Composable
+private fun ScrubPreviewOverlay(
+    visible: Boolean,
+    timeMs: Long,
+    preview: Bitmap?,
+    aspectRatio: Float,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(MotionTokens.QUICK)) +
+            scaleIn(initialScale = 0.94f, animationSpec = tween(MotionTokens.QUICK)),
+        exit = fadeOut(tween(MotionTokens.EXIT)) +
+            scaleOut(targetScale = 0.96f, animationSpec = tween(MotionTokens.EXIT)),
+        modifier = modifier,
+    ) {
+        ScrubPreviewBubble(
+            timeMs = timeMs,
+            preview = preview,
+            aspectRatio = aspectRatio,
+        )
+    }
+}
+
+/**
+ * 拖动进度条时的跟手预览气泡：上帧卡 + 下时间胶囊，整体锚定在拇指上方。
+ * 帧未就绪（远程取帧慢或不支持预览）时只显示时间胶囊，优雅降级。
+ */
+@Composable
+private fun ScrubPreviewBubble(
+    timeMs: Long,
+    preview: Bitmap?,
+    aspectRatio: Float,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier.width(ScrubPreviewWidth),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedVisibility(
+                visible = preview != null,
+                enter = fadeIn(tween(MotionTokens.QUICK)) + expandVertically(tween(MotionTokens.QUICK)),
+                exit = fadeOut(tween(MotionTokens.EXIT)) + shrinkVertically(tween(MotionTokens.EXIT)),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .width(ScrubPreviewWidth)
+                            .aspectRatio(
+                                aspectRatio.coerceIn(ScrubPreviewMinAspect, ScrubPreviewMaxAspect),
+                            )
+                            .shadow(10.dp, cardShape)
+                            .clip(cardShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), cardShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Crossfade(
+                            targetState = preview,
+                            animationSpec = tween(ScrubPreviewCrossfadeMs),
+                            label = "scrubPreview",
+                        ) { frame ->
+                            if (frame != null) {
+                                val image = remember(frame) { frame.asImageBitmap() }
+                                Image(
+                                    bitmap = image,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+            Text(
+                text = formatDuration(timeMs),
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
