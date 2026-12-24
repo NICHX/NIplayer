@@ -20,8 +20,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nichx.niplayer.datastore.SubtitleSettings
 import com.nichx.niplayer.designsystem.components.NiGlassSwitch
+import com.nichx.niplayer.designsystem.components.NiSlider
 import kotlin.math.roundToInt
 
 /**
@@ -370,17 +369,15 @@ private fun BottomPaddingSliderDialog(
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            Slider(
+            NiSlider(
                 value = sliderValue,
                 onValueChange = { sliderValue = it },
                 // -100~160dp，每 5dp 一档（steps = 区间内等分数 - 1 = 52 - 1）；
                 // 正值上移、负值下移（PGS 位图默认偏上时用负值下移）
                 valueRange = -100f..160f,
                 steps = 51,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
+                // 弹窗固定深色底，轨道用白色半透明保证可见
+                trackColor = Color.White.copy(alpha = 0.16f),
             )
             Text(
                 text = stringResource(R.string.subtitle_bottom_padding_desc),

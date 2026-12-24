@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,7 +28,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +49,7 @@ import com.nichx.niplayer.datastore.AudioSettings
 import com.nichx.niplayer.designsystem.components.NiGlassSwitch
 import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiTopBar
+import com.nichx.niplayer.designsystem.components.NiVerticalSlider
 import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import java.util.Locale
 
@@ -297,11 +295,8 @@ private fun PresetCard(
 /**
  * 纵向均衡器频段滑块。
  *
- * 实现：将 Material3 水平 [Slider] 旋转 -90° 得到纵向滑块。
- *
- * 布局：容器 Box(width=36dp, height=200dp) 内放置旋转后的 Slider。
- * 旋转后 Slider 的视觉宽度 = 容器高度（200dp），视觉高度 = Slider 原始高度（~48dp）。
- * 通过 `graphicsLayer { rotationZ = -90f }` 旋转，并用 `offset` 校正位置使其居中。
+ * 使用 [NiVerticalSlider] 自绘：细轨道 + 按住放大的弹性拇指，下小上大；
+ * 0 dB 中线由背景参考线标示。
  *
  * 增益值显示在滑块上方，频率标签显示在下方。
  */
@@ -369,11 +364,8 @@ private fun VerticalEqBandSlider(
                     },
             )
 
-            // 旋转的水平 Slider（-90° = 纵向，下小上大）
-            // 旋转前布局尺寸：width=sliderHeight(280dp), height=sliderWidth(36dp)
-            // 旋转 -90° 后视觉尺寸：width=36dp, height=280dp（纵向轨道）
-            // 用 requiredSize 绕过 Box 的 width(36dp) 约束，强制 Slider 以 280x36 布局
-            Slider(
+            // 纵向滑条（下小上大）
+            NiVerticalSlider(
                 value = sliderValue,
                 onValueChange = {
                     sliderValue = it
@@ -382,8 +374,8 @@ private fun VerticalEqBandSlider(
                 valueRange = EQ_MIN_MB.toFloat()..EQ_MAX_MB.toFloat(),
                 enabled = enabled,
                 modifier = Modifier
-                    .requiredSize(width = sliderHeight, height = sliderWidth)
-                    .graphicsLayer { rotationZ = -90f },
+                    .width(sliderWidth)
+                    .height(sliderHeight),
             )
         }
 

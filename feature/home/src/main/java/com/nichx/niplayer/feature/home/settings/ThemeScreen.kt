@@ -56,7 +56,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,6 +84,7 @@ import com.nichx.niplayer.datastore.GlassSettings
 import com.nichx.niplayer.datastore.ThemeSettings
 import com.nichx.niplayer.designsystem.components.NiConfirmDialog
 import com.nichx.niplayer.designsystem.components.NiScaffold
+import com.nichx.niplayer.designsystem.components.NiSlider
 import com.nichx.niplayer.designsystem.components.NiTopBar
 import com.nichx.niplayer.designsystem.motion.NiAnimatedVisibility
 import com.nichx.niplayer.designsystem.theme.MotionTokens
@@ -341,7 +341,7 @@ fun ThemeScreen(
     }
 }
 
-/** 单条透明度滑条：标题 + 百分比 + Slider。 */
+/** 单条透明度滑条：标题 + 百分比 + NiSlider。 */
 @Composable
 private fun GlassOpacitySlider(
     label: String,
@@ -366,7 +366,7 @@ private fun GlassOpacitySlider(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Slider(
+        NiSlider(
             value = value,
             onValueChange = onValueChange,
             valueRange = min..max,
