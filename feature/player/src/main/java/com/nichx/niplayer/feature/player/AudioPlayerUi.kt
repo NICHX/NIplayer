@@ -57,6 +57,10 @@ internal data class AudioPlayerUiState(
     /** 当前曲目可用的歌词来源（多于一个时才提供来源切换）。 */
     val lyricSources: List<LyricSource>,
     val selectedLyricSource: LyricSource?,
+    /** 逐字高亮开关（歌词面板可实时切换）。 */
+    val perCharLyrics: Boolean = false,
+    /** 当前选中的歌词来源是否包含逐字时间轴。 */
+    val selectedHasWordTiming: Boolean = false,
 )
 
 /** 音频播放器两个布局共用的**回调**。 */
@@ -82,22 +86,27 @@ internal data class AudioPlayerActions(
     val onToggleTranslation: () -> Unit,
     /** 播放器内切换歌词来源。 */
     val onLyricSourceSelect: (LyricSource) -> Unit,
+    /** 打开在线歌词搜索面板。 */
+    val onSearchOnline: () -> Unit,
+    /** 移除当前曲目已保存的在线歌词。 */
+    val onRemoveOnline: () -> Unit,
+    /** 打开歌词设置面板（显示翻译 / 逐字高亮 / 歌词来源 / 在线歌词）。 */
+    val onOpenLyrics: () -> Unit,
+    /** 打开单独匹配封面面板。 */
+    val onMatchCover: () -> Unit,
+    /** 切换逐字高亮开关。 */
+    val onTogglePerChar: () -> Unit,
 )
 
 /**
- * 「更多 → 歌词」子菜单的入参打包（状态 + 回调）。
+ * 「更多 → 歌词」入口的入参打包（状态 + 回调）。
  *
- * 这套菜单要在竖/横屏、三种主题骨架的多个顶栏调用点渲染，逐个透传 6 个参数太啰嗦；
- * 打包后调用点只多一个实参，且「歌词入口该不该出现」有一个统一判据（[isPresentable]）。
+ * 歌词相关操作已收进独立的歌词面板（[LyricOptionsSheet]），更多菜单里只保留一个入口；
+ * 这里只携带「入口是否展示 / 当前来源摘要 / 点击动作」三项。
  */
 internal data class LyricMenuControls(
-    val showTranslation: Boolean,
-    val hasTranslation: Boolean,
-    val sources: List<LyricSource>,
-    val selectedSource: LyricSource?,
-    val onToggleTranslation: () -> Unit,
-    val onSourceSelect: (LyricSource) -> Unit,
-) {
-    /** 是否值得提供歌词入口：有译文可开关，或来源可切换。都没有时整个入口隐藏。 */
-    val isPresentable: Boolean get() = hasTranslation || sources.size > 1
-}
+    val isPresentable: Boolean = false,
+    val selectedSource: LyricSource? = null,
+    val selectedWordTimed: Boolean = false,
+    val onOpenLyrics: () -> Unit = {},
+)

@@ -30,6 +30,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.nichx.niplayer.player.kernel.AudioRole
 import com.nichx.niplayer.player.kernel.AudioTrackInfo
@@ -42,8 +43,8 @@ import com.nichx.niplayer.player.kernel.PlaybackState
 import com.nichx.niplayer.player.kernel.R
 import com.nichx.niplayer.player.kernel.SubtitleTrackInfo
 import com.nichx.niplayer.player.kernel.VideoSize
-import com.nichx.niplayer.player.kernel.audio.EqualizerConfigProvider
-import com.nichx.niplayer.player.kernel.audio.NiEqualizer
+import com.nichx.niplayer.player.kernel.audio.AudioEffectConfigProvider
+import com.nichx.niplayer.player.kernel.audio.SoftwareAudioEffectsProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,8 +82,8 @@ class NxMedia3Player @Inject constructor(
     @ApplicationContext private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val mediaCache: SimpleCache,
-    // A1 修复：均衡器配置由上层注入，内核不再直接读 :core:datastore 的 AudioSettings
-    private val equalizerConfigProvider: EqualizerConfigProvider,
+    // A1 修复：音频效果配置由上层注入，内核不再直接读 :core:datastore 的 AudioSettings
+    private val audioEffectConfigProvider: AudioEffectConfigProvider,
 ) : NxPlayer, Player.Listener {
 
     // region 数据源与渲染：headers 通过 OkHttpDataSource 注入
@@ -226,6 +227,12 @@ class NxMedia3Player @Inject constructor(
         )
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
+        .setAudioOutputProvider(
+            SoftwareAudioEffectsProvider(
+                delegate = AudioTrackAudioOutputProvider.Builder(context).build(),
+                config = { audioEffectConfigProvider.current() },
+            ),
+        )
         .build()
         .also { it.addListener(this) }
 
@@ -296,10 +303,6 @@ class NxMedia3Player @Inject constructor(
     /** 倍速音调保持开关（F-01），默认 true 保持原音调。 */
     private val _pitchPreservation = MutableStateFlow(true)
     override val pitchPreservation: StateFlow<Boolean> = _pitchPreservation.asStateFlow()
-
-    /** 均衡器实例（F-02），在 audioSessionId 就绪后自动 attach。 */
-    private val _equalizer = NiEqualizer()
-    override val equalizer: NiEqualizer = _equalizer
 
     private val _networkSpeed = MutableStateFlow(0L)
     override val networkSpeed: StateFlow<Long> = _networkSpeed.asStateFlow()
@@ -729,8 +732,6 @@ class NxMedia3Player @Inject constructor(
         _playbackSpeed.value = 1.0f
         // F-01：重置音调保持开关为默认值
         _pitchPreservation.value = true
-        // F-02：释放均衡器
-        _equalizer.release()
         _networkSpeed.value = 0L
         bytesSinceLastTick = 0L
         networkIdleTicks = 0
@@ -863,16 +864,6 @@ class NxMedia3Player @Inject constructor(
      */
     override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
         _playbackSpeed.value = playbackParameters.speed
-    }
-
-    /**
-     * F-02：audioSessionId 就绪后 attach 均衡器。
-     *
-     * ExoPlayer 创建时 audioSessionId 为 0，音频渲染器初始化后才分配有效值。
-     * 此回调在 audioSessionId 变化时触发，是挂载 Equalizer 的正确时机。
-     */
-    override fun onAudioSessionIdChanged(audioSessionId: Int) {
-        _equalizer.attach(audioSessionId, equalizerConfigProvider.current())
     }
 
     override fun onTracksChanged(tracks: Tracks) {

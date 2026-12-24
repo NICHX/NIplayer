@@ -16,7 +16,6 @@ import com.nichx.niplayer.datastore.DownloadSettings
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.designsystem.components.DownloadTargetChooserDialog
 import com.nichx.niplayer.designsystem.components.NiDialogItem
-import com.nichx.niplayer.designsystem.components.NiListItemDialog
 import com.nichx.niplayer.designsystem.components.LocalAppMessageController
 import com.nichx.niplayer.designsystem.theme.MotionTokens
 import androidx.compose.animation.Crossfade
@@ -72,6 +71,12 @@ fun AudioPlayerScreen(
         }
     }
 
+    LaunchedEffect(audioPlaybackManager) {
+        audioPlaybackManager?.coverEvents?.collect { msg ->
+            messageController.post(NiMessage.info(msg))
+        }
+    }
+
     // 重新回到前台时重读一次当前曲目的歌词：歌词只在切歌时加载，用户用外部工具就地更新了
     // .lrc / .nilyric（或内嵌歌词）后，回到播放器即可看到最新内容，而不必切歌
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -108,7 +113,10 @@ fun AudioPlayerScreen(
         ?: remember { mutableStateOf(emptyList<LyricSource>()) }
     val selectedLyricSource by audioPlaybackManager?.selectedLyricSource?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf<LyricSource?>(null) }
+    val wordTimedLyricSources by audioPlaybackManager?.wordTimedLyricSources?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(emptySet<LyricSource>()) }
     var showTranslation by remember { mutableStateOf(PlayerSettings.lyricTranslationEnabled) }
+    var perCharLyrics by remember { mutableStateOf(PlayerSettings.lyricPerCharEnabled) }
     val playbackError by audioPlaybackManager?.playbackError?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<String?>(null) }
     val showDownloadDialog by viewModel.showDownloadDialog.collectAsStateWithLifecycle()
     // 音频续播提示位置：用户主动打开长音频（有声书等）且已存进度时非 null，弹「继续 / 从头」
@@ -185,6 +193,9 @@ fun AudioPlayerScreen(
 
     var showLyrics by remember { mutableStateOf(false) }
     var showPlaylist by remember { mutableStateOf(false) }
+    var showLyricOptions by rememberSaveable { mutableStateOf(false) }
+    var showLyricSearch by rememberSaveable { mutableStateOf(false) }
+    var showCoverSearch by rememberSaveable { mutableStateOf(false) }
 
     // 倍速：音频独立 4 档（0.5/1/1.5/2），偏好走 PlayerSettings.audioSpeedIndex，
     // 与视频 8 档互不影响
@@ -290,6 +301,8 @@ fun AudioPlayerScreen(
             hasTranslation = hasTranslation,
             lyricSources = lyricSources,
             selectedLyricSource = selectedLyricSource,
+            perCharLyrics = perCharLyrics,
+            selectedHasWordTiming = selectedLyricSource in wordTimedLyricSources,
         )
         val uiActions = AudioPlayerActions(
             onRetry = { audioPlaybackManager?.retry() },
@@ -313,6 +326,15 @@ fun AudioPlayerScreen(
                 PlayerSettings.lyricTranslationEnabled = showTranslation
             },
             onLyricSourceSelect = { source -> audioPlaybackManager?.selectLyricSource(source) },
+            onSearchOnline = { showLyricSearch = true },
+            onRemoveOnline = { audioPlaybackManager?.removeOnlineLyric() },
+            onOpenLyrics = { showLyricOptions = true },
+            onMatchCover = { showCoverSearch = true },
+            onTogglePerChar = {
+                val next = !perCharLyrics
+                perCharLyrics = next
+                PlayerSettings.lyricPerCharEnabled = next
+            },
         )
 
         if (isLandscape) {
@@ -321,14 +343,63 @@ fun AudioPlayerScreen(
             PortraitLayout(state = uiState, actions = uiActions, style = playerStyle)
         }
 
+        val darkPlayerChrome = playerStyle == AudioPlayerStyle.APPLE_MUSIC
         PlaylistSheet(
             show = showPlaylist && playlist.isNotEmpty(),
             playlist = playlist,
             currentIndex = currentIndex,
             playMode = playMode,
+            forceDarkSurface = darkPlayerChrome,
             onDismiss = { showPlaylist = false },
             onPlayAtIndex = { index -> viewModel.playAtIndex(index) },
         )
+
+        if (showLyricOptions) {
+            LyricOptionsSheet(
+                ui = LyricOptionsUi(
+                    forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC,
+                    showTranslation = showTranslation,
+                    hasTranslation = hasTranslation,
+                    perCharLyrics = perCharLyrics,
+                    sources = lyricSources,
+                    selectedSource = selectedLyricSource,
+                    wordTimedSources = wordTimedLyricSources,
+                ),
+                callbacks = LyricOptionsCallbacks(
+                    onToggleTranslation = {
+                        val next = !showTranslation
+                        showTranslation = next
+                        PlayerSettings.lyricTranslationEnabled = next
+                    },
+                    onTogglePerChar = {
+                        val next = !perCharLyrics
+                        perCharLyrics = next
+                        PlayerSettings.lyricPerCharEnabled = next
+                    },
+                    onSourceSelect = { source ->
+                        audioPlaybackManager?.selectLyricSource(source)
+                        showLyricOptions = false
+                    },
+                    onSearchOnline = {
+                        showLyricOptions = false
+                        showLyricSearch = true
+                    },
+                    onRemoveOnline = { audioPlaybackManager?.removeOnlineLyric() },
+                    onDismiss = { showLyricOptions = false },
+                ),
+            )
+        }
+
+        if (showLyricSearch) {
+            LyricSearchSheet(onDismiss = { showLyricSearch = false }, forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC)
+        }
+
+        if (showCoverSearch) {
+            CoverSearchSheet(
+                onDismiss = { showCoverSearch = false },
+                forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC,
+            )
+        }
 
         if (showDownloadDialog) {
             DownloadTargetChooserDialog(
@@ -352,7 +423,7 @@ fun AudioPlayerScreen(
                     add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_off), onClick = { audioPlaybackManager?.cancelSleepTimer(); showSleepTimerDialog = false }))
                 }
             }
-            NiListItemDialog(
+            PlayerListDialog(
                 title = stringResource(R.string.player_sleep_timer),
                 items = items,
                 onDismiss = { showSleepTimerDialog = false },

@@ -59,6 +59,7 @@ fun NiGlassDialog(
     modifier: Modifier = Modifier,
     title: String? = null,
     blurRadius: Dp = NiGlassSheetBlurRadius,
+    forceDarkSurface: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = LocalNiBackdrop.current
@@ -67,6 +68,7 @@ fun NiGlassDialog(
     val shape = RoundedCornerShape(24.dp)
     // 面板半透明底色，先在 @Composable 作用域内求值
     val panelSurface = niGlassPanelSurfaceColor()
+    val contentColors = rememberNiAdaptiveContentColors(forceDarkSurface = forceDarkSurface)
 
     // 首帧遮挡：浮层节点"请求到达才创建"，首帧玻璃可能先以兜底色绘制一帧再补上模糊/折射，
     // 与入场动画叠加就是"多闪一次"。等首次布局完成后再显示（与玻璃下拉菜单同款处理）。
@@ -129,14 +131,14 @@ fun NiGlassDialog(
                     // 玻璃宿主位于任何 Surface 之外，LocalContentColor 默认黑色；
                     // 显式提供主题 onSurface，避免深色主题下裸 Text 在深色玻璃上不可见
                     CompositionLocalProvider(
-                        LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                        LocalContentColor provides contentColors.textPrimary,
                     ) {
                         if (title != null) {
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = contentColors.textPrimary,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

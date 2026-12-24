@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.designsystem.components.NiGlassOverlay
 import com.nichx.niplayer.designsystem.components.NiGlassOverlayKind
 import com.nichx.niplayer.designsystem.components.NiGlassOverlayRequest
+import com.nichx.niplayer.designsystem.components.NiAdaptiveContentColors
+import com.nichx.niplayer.designsystem.components.rememberNiAdaptiveContentColors
 import com.nichx.niplayer.player.kernel.PlaylistItem
 
 /**
@@ -53,6 +55,7 @@ fun PlaylistSheet(
     playMode: Int,
     onDismiss: () -> Unit,
     onPlayAtIndex: (Int) -> Unit,
+    forceDarkSurface: Boolean = false,
 ) {
     // 生命周期兜底：本组件销毁（如页面被导航替换）时清理残留浮层，
     // 避免同 window overlay 槽位被前一页面的面板占用（与其他投递方一致）。
@@ -66,12 +69,14 @@ fun PlaylistSheet(
                 NiGlassOverlayRequest(
                     id = "player_playlist_sheet",
                     kind = NiGlassOverlayKind.BottomSheet,
+                    forceDarkSurface = forceDarkSurface,
                     onDismiss = onDismiss,
                 ) {
                     PlaylistSheetContent(
                         playlist = playlist,
                         currentIndex = currentIndex,
                         playMode = playMode,
+                        forceDarkSurface = forceDarkSurface,
                         onPlayAtIndex = onPlayAtIndex,
                     )
                 },
@@ -87,9 +92,11 @@ private fun PlaylistSheetContent(
     playlist: List<PlaylistItem>,
     currentIndex: Int,
     playMode: Int,
+    forceDarkSurface: Boolean,
     onPlayAtIndex: (Int) -> Unit,
 ) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
+    val palette = rememberNiAdaptiveContentColors(forceDarkSurface = forceDarkSurface)
+    val onSurface = palette.textPrimary
 
     Column(
         modifier = Modifier
@@ -159,6 +166,7 @@ private fun PlaylistSheetContent(
                         title = item.fileName,
                         index = index + 1,
                         isCurrent = isCurrent,
+                        palette = palette,
                         onClick = { onPlayAtIndex(index) },
                     )
                 }
@@ -172,10 +180,11 @@ private fun PlaylistItemRow(
     title: String,
     index: Int,
     isCurrent: Boolean,
+    palette: NiAdaptiveContentColors,
     onClick: () -> Unit,
 ) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val primary = MaterialTheme.colorScheme.primary
+    val onSurface = palette.textPrimary
+    val primary = palette.accent
     val bgColor = if (isCurrent) {
         primary.copy(alpha = 0.12f)
     } else {

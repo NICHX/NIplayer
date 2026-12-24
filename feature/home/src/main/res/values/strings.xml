@@ -147,16 +147,29 @@
     <!-- 均衡器（EqualizerSettingsScreen） -->
     <string name="equalizer_title">均衡器</string>
     <string name="equalizer_enable">启用均衡器</string>
-    <string name="equalizer_enable_desc">调整各频段增益以获得期望的音效</string>
+    <string name="equalizer_enable_desc">10 段均衡器、前级增益、声道平衡与单声道混音</string>
     <string name="equalizer_disabled_hint">启用均衡器后可调节音效</string>
     <string name="equalizer_presets">预设</string>
     <string name="equalizer_custom_hint">拖动滑块自定义各频段增益</string>
+    <string name="equalizer_bands">频段（10 段）</string>
+    <string name="equalizer_preamp">前级增益</string>
+    <string name="equalizer_preamp_desc">整体提升或衰减音量，高增益时自动预留余量防削波</string>
+    <string name="equalizer_balance">声道平衡</string>
+    <string name="equalizer_balance_desc">调整左右声道的音量比例</string>
+    <string name="equalizer_balance_left">左</string>
+    <string name="equalizer_balance_right">右</string>
+    <string name="equalizer_balance_center">居中</string>
+    <string name="equalizer_balance_left_value">左 %1$d%%</string>
+    <string name="equalizer_balance_right_value">右 %1$d%%</string>
+    <string name="equalizer_mono">单声道混音</string>
+    <string name="equalizer_mono_desc">将多声道下混为单声道输出</string>
     <string name="equalizer_preset_bass">低音增强</string>
     <string name="equalizer_preset_treble">高音增强</string>
     <string name="equalizer_preset_pop">流行</string>
     <string name="equalizer_preset_rock">摇滚</string>
     <string name="equalizer_preset_classical">古典</string>
     <string name="equalizer_preset_jazz">爵士</string>
+    <string name="equalizer_preset_custom">自定义</string>
     <string name="equalizer_preset_flat">平坦</string>
 
     <!-- 首页标签（HomeTab.labelRes） -->

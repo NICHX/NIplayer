@@ -6,7 +6,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,7 +24,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 静置轨道高度。 */
@@ -176,16 +178,22 @@ private fun NiSliderCore(
             val coordinate: Float
             if (vertical) {
                 // 下小上大：底边为最小值，顶边为最大值
-                start = size.height - thumbPadding
-                end = thumbPadding
+                val height = size.height.toFloat()
+                if (height <= 0f) return 0.5f
+                val pad = thumbPadding.coerceAtMost(height / 2f)
+                start = height - pad
+                end = pad
                 coordinate = position.y
             } else {
-                start = thumbPadding
-                end = size.width - thumbPadding
+                val width = size.width.toFloat()
+                if (width <= 0f) return 0.5f
+                val pad = thumbPadding.coerceAtMost(width / 2f)
+                start = pad
+                end = width - pad
                 coordinate = position.x
             }
             val trackLength = end - start
-            if (trackLength <= 0f) return 0f
+            if (abs(trackLength) <= 1e-3f) return 0.5f
             return ((coordinate - start) / trackLength).coerceIn(0f, 1f)
         }
 
@@ -196,13 +204,22 @@ private fun NiSliderCore(
             dragFraction = startFraction
             currentOnValueChange(valueAtFraction(startFraction, currentValueRange))
             down.consume()
-            drag(down.id) { change ->
-                val nextFraction = snapFraction(fractionOf(change.position), currentSteps)
-                dragFraction = nextFraction
-                currentOnValueChange(valueAtFraction(nextFraction, currentValueRange))
-                change.consume()
+            try {
+                // 在 Initial 阶段消费全部移动：避免被外层 verticalScroll / horizontalScroll 抢走手势
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    if (change.positionChanged()) {
+                        val nextFraction = snapFraction(fractionOf(change.position), currentSteps)
+                        dragFraction = nextFraction
+                        currentOnValueChange(valueAtFraction(nextFraction, currentValueRange))
+                    }
+                    change.consume()
+                }
+            } finally {
+                pressed = false
             }
-            pressed = false
         }
     }
 

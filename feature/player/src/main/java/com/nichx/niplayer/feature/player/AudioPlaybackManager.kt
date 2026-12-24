@@ -19,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.nichx.niplayer.common.media.ExternalMediaShare
 import com.nichx.niplayer.datastore.AudioSettings
@@ -34,11 +35,16 @@ import com.nichx.niplayer.player.kernel.HistoryDescriptor
 import com.nichx.niplayer.player.kernel.MediaSourceBuilder
 import com.nichx.niplayer.player.kernel.NxMediaSource
 import com.nichx.niplayer.player.kernel.PlaylistItem
-import com.nichx.niplayer.player.kernel.audio.EqualizerConfig
-import com.nichx.niplayer.player.kernel.audio.NiEqualizer
+import com.nichx.niplayer.player.kernel.audio.AudioEffectConfig
+import com.nichx.niplayer.player.kernel.audio.AudioEffectConfigProvider
+import com.nichx.niplayer.player.kernel.audio.SoftwareAudioEffectsProvider
 import com.nichx.niplayer.storage.Storage
 import com.nichx.niplayer.storage.StorageFactory
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import com.nichx.niplayer.thumbnail.ThumbnailManager
+import com.nichx.niplayer.network.lyrics.LyricsSearchService
+import com.nichx.niplayer.network.lyrics.hasWordTimingLyrics
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -91,6 +97,9 @@ enum class LyricSource(@StringRes val labelRes: Int) {
     /** 同名 `.lrc`（标准逐行，可能含「原文 + 译文」对照）。 */
     LRC(R.string.player_lyric_source_lrc),
 
+    /** 用户通过「在线搜索歌词」选用并缓存到应用目录的歌词。 */
+    ONLINE(R.string.player_lyric_source_online),
+
     /** 音频文件内嵌歌词。 */
     EMBEDDED(R.string.player_lyric_source_embedded),
 }
@@ -118,6 +127,9 @@ class AudioPlaybackManager @Inject constructor(
     private val playHistoryDao: PlayHistoryDao,
     private val encryptedFolderManager: EncryptedFolderManager,
     private val thumbnailManager: ThumbnailManager,
+    private val audioEffectConfigProvider: AudioEffectConfigProvider,
+    private val lyricsSearchService: LyricsSearchService,
+    private val okHttpClient: OkHttpClient,
 ) {
     private var exoPlayer: ExoPlayer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -218,9 +230,14 @@ class AudioPlaybackManager @Inject constructor(
     val wordLrcText: StateFlow<String?> = _wordLrcText.asStateFlow()
 
     /** 当前曲目各来源的原始内容（不随「选择哪一个」变化）。 */
-    private data class LyricBundle(val nilyric: String?, val lrc: String?, val embedded: String?)
+    private data class LyricBundle(
+        val nilyric: String?,
+        val lrc: String?,
+        val embedded: String?,
+        val online: String?,
+    )
 
-    private val _lyricBundle = MutableStateFlow(LyricBundle(null, null, null))
+    private val _lyricBundle = MutableStateFlow(LyricBundle(null, null, null, null))
 
     /** 是否已尝试读过内嵌歌词（兜底或手动切换触发）；未读时菜单仍给出「内嵌」入口做懒加载。 */
     @Volatile
@@ -242,9 +259,17 @@ class AudioPlaybackManager @Inject constructor(
     private val _selectedLyricSource = MutableStateFlow<LyricSource?>(null)
     val selectedLyricSource: StateFlow<LyricSource?> = _selectedLyricSource.asStateFlow()
 
+    /** 各可用来源中带逐字时间轴（逐字可高亮）的来源集合。 */
+    private val _wordTimedLyricSources = MutableStateFlow<Set<LyricSource>>(emptySet())
+    val wordTimedLyricSources: StateFlow<Set<LyricSource>> = _wordTimedLyricSources.asStateFlow()
+
     /** 歌词相关的一次性提示（如「未找到内嵌歌词」），由 UI 弹 snackbar。 */
     private val _lyricEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val lyricEvents: SharedFlow<String> = _lyricEvents.asSharedFlow()
+
+    /** 封面匹配结果提示（成功 / 失败），由 UI 弹 snackbar。 */
+    private val _coverEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val coverEvents: SharedFlow<String> = _coverEvents.asSharedFlow()
 
     /** 歌词加载世代号：切歌后旧协程的分阶段写入据此丢弃（@Volatile 保证跨线程可见）。 */
     @Volatile
@@ -261,7 +286,8 @@ class AudioPlaybackManager @Inject constructor(
      * 各来源都会记录进 [availableLyricSources]，默认选中优先级最高者（`.nilyric` → `.lrc` → 内嵌）。
      *
      * 远程存储（SMB/WebDAV）走 `Storage` 流，本地文件直接读 [File]。
-     * 不做任何在线匹配 —— 刮削交由用户用外部工具完成，应用只消费最终落在文件旁边的歌词与封面。
+     * 此外会读取用户此前通过「在线搜索歌词」选用并缓存在应用目录的结果（[OnlineLyricStore]）；
+     * **不主动发起任何在线请求** —— 在线匹配只在播放器内由用户手动触发（见 [applyOnlineLyric]）。
      *
      * 与封面一致，挂在 Manager 常驻协程上，不依赖 UI 层存活，切歌即加载。
      */
@@ -272,6 +298,9 @@ class AudioPlaybackManager @Inject constructor(
         val generation = ++lyricLoadGeneration
         scope.launch(Dispatchers.IO) {
             try {
+                val savedOnline = OnlineLyricStore.read(context, history.uniqueKey)
+                val online = savedOnline?.lyrics
+                val onlineSelected = savedOnline?.selected == true
                 val fileName = filePath.substringAfterLast('/')
                 val nameWithoutExt = fileName.substringBeforeLast('.')
                 val dirPath = filePath.substringBeforeLast('/')
@@ -297,7 +326,14 @@ class AudioPlaybackManager @Inject constructor(
                             null
                         }
                         if (!isCurrentLoad(generation)) return@launch
-                        applyLoadedLyrics(word, lrc, fallbackEmbedded, probed = word == null && lrc == null)
+                        applyLoadedLyrics(
+                            nilyric = word,
+                            lrc = lrc,
+                            embedded = fallbackEmbedded,
+                            online = online,
+                            onlineSelected = onlineSelected,
+                            probed = word == null && lrc == null,
+                        )
                     } finally {
                         // 取消后普通 suspend 调用会立刻抛 CancellationException，清理必须在 NonCancellable 中执行
                         withContext(NonCancellable) { storage.close() }
@@ -312,12 +348,28 @@ class AudioPlaybackManager @Inject constructor(
                         null
                     }
                     if (!isCurrentLoad(generation)) return@launch
-                    applyLoadedLyrics(word, lrc, fallbackEmbedded, probed = word == null && lrc == null)
+                    applyLoadedLyrics(
+                        nilyric = word,
+                        lrc = lrc,
+                        embedded = fallbackEmbedded,
+                        online = online,
+                        onlineSelected = onlineSelected,
+                        probed = word == null && lrc == null,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (isCurrentLoad(generation)) applyLoadedLyrics(null, null, null, probed = true)
+                if (isCurrentLoad(generation)) {
+                    applyLoadedLyrics(
+                        nilyric = null,
+                        lrc = null,
+                        embedded = null,
+                        online = OnlineLyricStore.read(context, history.uniqueKey)?.lyrics,
+                        onlineSelected = false,
+                        probed = true,
+                    )
+                }
             }
         }
     }
@@ -334,12 +386,15 @@ class AudioPlaybackManager @Inject constructor(
         nilyric: String?,
         lrc: String?,
         embedded: String?,
+        online: String?,
+        onlineSelected: Boolean,
         probed: Boolean,
     ) {
         embeddedLoadJob?.cancel()
         embeddedProbed = probed
-        _lyricBundle.value = LyricBundle(nilyric, lrc, embedded)
-        _selectedLyricSource.value = null
+        _lyricBundle.value = LyricBundle(nilyric, lrc, embedded, online)
+        // 上次退出时正在使用在线歌词 → 加载后仍优先选中 ONLINE；否则走默认优先级
+        _selectedLyricSource.value = if (onlineSelected && online != null) LyricSource.ONLINE else null
         refreshAvailableSources()
     }
 
@@ -349,10 +404,17 @@ class AudioPlaybackManager @Inject constructor(
         val sources = buildList {
             if (bundle.nilyric != null) add(LyricSource.NILYRIC)
             if (bundle.lrc != null) add(LyricSource.LRC)
+            if (bundle.online != null) add(LyricSource.ONLINE)
             // 未探测过也给出入口（首次选中时懒加载）；探测过则仅在确有内容时列出
             if (!embeddedProbed || bundle.embedded != null) add(LyricSource.EMBEDDED)
         }
         _availableLyricSources.value = sources
+        _wordTimedLyricSources.value = buildSet {
+            if (hasWordTimingLyrics(bundle.nilyric)) add(LyricSource.NILYRIC)
+            if (hasWordTimingLyrics(bundle.lrc)) add(LyricSource.LRC)
+            if (hasWordTimingLyrics(bundle.online)) add(LyricSource.ONLINE)
+            if (hasWordTimingLyrics(bundle.embedded)) add(LyricSource.EMBEDDED)
+        }
         val selected = _selectedLyricSource.value
         if (selected == null || selected !in sources) {
             _selectedLyricSource.value = sources.firstOrNull()
@@ -372,6 +434,10 @@ class AudioPlaybackManager @Inject constructor(
             LyricSource.LRC -> {
                 _wordLrcText.value = null
                 _lrcText.value = bundle.lrc
+            }
+            LyricSource.ONLINE -> {
+                _wordLrcText.value = null
+                _lrcText.value = bundle.online
             }
             LyricSource.EMBEDDED -> {
                 _wordLrcText.value = null
@@ -399,6 +465,151 @@ class AudioPlaybackManager @Inject constructor(
         if (_selectedLyricSource.value == source) return
         _selectedLyricSource.value = source
         applyLyricSelection()
+        persistOnlineSelection(source == LyricSource.ONLINE)
+    }
+
+    /** 把「是否正在使用在线歌词」写回缓存（仅在已存在在线歌词时生效）。 */
+    private fun persistOnlineSelection(selected: Boolean) {
+        if (_lyricBundle.value.online == null) return
+        val uniqueKey = currentHistory?.uniqueKey ?: return
+        scope.launch(Dispatchers.IO) {
+            OnlineLyricStore.setSelected(context, uniqueKey, selected)
+        }
+    }
+
+    /**
+     * 当前曲目的在线歌词搜索条件（自动生成的查询词 + 歌名 / 文件路径 / 时长）。
+     *
+     * UI 打开「在线搜索歌词」面板时据此预填搜索框并参与候选排序。
+     */
+    internal fun currentLyricSearchQuery(): LyricSearchQuery = buildLyricSearchQuery(
+        title = _currentTitle.value,
+        path = currentHistory?.storagePath,
+        durationMs = _durationMs.value,
+    )
+
+    /** 当前曲目的稳定唯一键（用于判断在线歌词搜索面板是否跨曲目复用）。 */
+    internal fun currentTrackUniqueKey(): String? = currentHistory?.uniqueKey
+
+    /**
+     * 应用用户选中的在线歌词：持久化到应用目录并立即切换为 [LyricSource.ONLINE]。
+     *
+     * @param lyrics 已合并译文的最终 LRC 文本
+     * @param provider 来源标识（LRCLIB / NETEASE / QQ_MUSIC）
+     * @param title 候选歌名（仅作记录）
+     * @param artist 候选歌手（仅作记录）
+     */
+    fun applyOnlineLyric(
+        lyrics: String,
+        provider: String,
+        title: String,
+        artist: String,
+        coverUrl: String? = null,
+    ) {
+        if (lyrics.isBlank()) return
+        val history = currentHistory ?: return
+        val uniqueKey = history.uniqueKey
+        val generation = lyricLoadGeneration
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val written = OnlineLyricStore.write(
+                    context = context,
+                    uniqueKey = uniqueKey,
+                    data = SavedOnlineLyric(
+                        lyrics = lyrics,
+                        provider = provider,
+                        title = title,
+                        artist = artist,
+                        selected = true,
+                    ),
+                )
+                if (written) writeLocalLyricSidecar(history, lyrics)
+                written
+            }
+            if (!saved) {
+                _lyricEvents.tryEmit(context.getString(R.string.player_lyric_search_save_failed))
+                return@launch
+            }
+            // 保存期间已切歌 → 丢弃，避免把上一首的歌词挂到当前曲目
+            if (!isCurrentLoad(generation)) return@launch
+            _lyricBundle.value = _lyricBundle.value.copy(online = lyrics)
+            _selectedLyricSource.value = LyricSource.ONLINE
+            refreshAvailableSources()
+            // 搜索歌词时同步返回的封面：仅在当前无封面时应用，避免覆盖用户本地封面
+            if (!coverUrl.isNullOrBlank() && _audioCoverPath.value == null) {
+                val coverPath = withContext(Dispatchers.IO) {
+                    val bytes = downloadCoverBytes(coverUrl) ?: return@withContext null
+                    OnlineCoverStore.save(context, uniqueKey, bytes)
+                }
+                if (coverPath != null && isCurrentLoad(generation) && _audioCoverPath.value == null) {
+                    updateCoverPath(coverPath)
+                }
+            }
+        }
+    }
+
+    /**
+     * 单独匹配封面：下载用户选中的封面候选、缓存到应用目录并立即应用到当前曲目。
+     */
+    fun applyMatchedCover(coverUrl: String) {
+        val history = currentHistory ?: return
+        val key = history.uniqueKey
+        val generation = lyricLoadGeneration
+        scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                val bytes = downloadCoverBytes(coverUrl) ?: return@withContext null
+                OnlineCoverStore.save(context, key, bytes, userSelected = true)
+            }
+            if (path == null) {
+                _coverEvents.tryEmit(context.getString(R.string.player_cover_match_failed))
+                return@launch
+            }
+            coverMissKeys.remove(key)
+            if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return@launch
+            updateCoverPath(path)
+            _coverEvents.tryEmit(context.getString(R.string.player_cover_match_applied))
+        }
+    }
+
+    /**
+     * 本地直链音频：把选用的在线歌词写为同目录同名 `.lrc` 侧车（仅在目标不存在时写入）。
+     *
+     * 远程存储（SMB / WebDAV，storageId != null）与目标已存在 `.lrc` 时不写，避免覆盖用户已有歌词。
+     */
+    private fun writeLocalLyricSidecar(history: HistoryDescriptor, lyrics: String) {
+        if (history.storageId != null) return
+        val audioPath = history.storagePath?.takeIf { it.isNotBlank() } ?: return
+        runCatching {
+            val dot = audioPath.lastIndexOf('.')
+            val slash = audioPath.lastIndexOf('/')
+            if (dot <= slash + 1) return
+            val sidecar = File(audioPath.substring(0, dot) + ".lrc")
+            if (sidecar.exists()) return
+            sidecar.parentFile?.let { if (!it.exists()) it.mkdirs() }
+            sidecar.writeText(lyrics)
+        }
+    }
+
+    /**
+     * 移除当前曲目的在线歌词缓存并回落到本地来源（无本地歌词则回到「内嵌」/空白）。
+     */
+    fun removeOnlineLyric() {
+        val history = currentHistory ?: return
+        val uniqueKey = history.uniqueKey
+        val generation = lyricLoadGeneration
+        scope.launch {
+            withContext(Dispatchers.IO) { OnlineLyricStore.delete(context, uniqueKey) }
+            if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != uniqueKey) return@launch
+            val hadOnline = _lyricBundle.value.online != null
+            _lyricBundle.value = _lyricBundle.value.copy(online = null)
+            if (_selectedLyricSource.value == LyricSource.ONLINE) {
+                _selectedLyricSource.value = null
+            }
+            refreshAvailableSources()
+            if (hadOnline) {
+                _lyricEvents.tryEmit(context.getString(R.string.player_lyric_online_removed))
+            }
+        }
     }
 
     /** 手动切到内嵌歌词时的按需读取（读不到则提示并保持原来源）。 */
@@ -416,6 +627,7 @@ class AudioPlaybackManager @Inject constructor(
                 refreshAvailableSources()
                 _selectedLyricSource.value = LyricSource.EMBEDDED
                 applyLyricSelection()
+                persistOnlineSelection(false)
             } else {
                 refreshAvailableSources()
                 _lyricEvents.tryEmit(context.getString(R.string.player_lyric_embedded_not_found))
@@ -544,79 +756,23 @@ class AudioPlaybackManager @Inject constructor(
     private val _playbackError = MutableStateFlow<String?>(null)
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
 
-    /** 均衡器实例（F-02），在 audioSessionId 就绪后自动 attach。 */
-    private val equalizer = NiEqualizer()
-
-    /** 均衡器 enabled 切换时的淡出/淡入任务，重复调用时取消前一个，避免并发 fade 竞争。 */
-    private var eqFadeJob: Job? = null
-
-    /** 暴露均衡器供 UI 读取频段信息 / 应用设置。 */
-    fun getEqualizer(): NiEqualizer = equalizer
-
     /**
-     * 从设置层读取当前均衡器配置。
+     * 软件音频效果链快照（10 段均衡器 / 前级 / 声道平衡 / 单声道）。
      *
-     * A1 架构修复（2026-09-21）：:player:kernel 不再直接读 `AudioSettings`，改为由本层
-     * （已依赖 :core:datastore）组装成纯数据 [EqualizerConfig] 后传入。
-     * 频段数量按 [AudioSettings.BAND_COUNT] 取满，与内核逐 band 读取的语义一致。
+     * 由 [audioEffectConfigProvider] 在设置变更时重新采样，写入此 @Volatile 字段；
+     * 内核输出链在每个缓冲写入前读取该快照，下一块音频即生效，无需重建 AudioOutput。
      */
-    private fun currentEqualizerConfig(): EqualizerConfig = EqualizerConfig(
-        enabled = AudioSettings.equalizerEnabled,
-        presetIndex = AudioSettings.equalizerPresetIndex,
-        bandLevelsMb = List(AudioSettings.BAND_COUNT) { AudioSettings.getBandLevel(it) },
-    )
+    @Volatile
+    private var audioEffectConfig: AudioEffectConfig = audioEffectConfigProvider.current()
 
-    /**
-     * 应用均衡器设置（开关切换路径）。
-     *
-     * 关闭均衡器的爆响根源是 [android.media.audiofx.Equalizer] 的 enabled 切换触发
-     * AudioFlinger 重建效果链（硬件 DSP 旁路），该爆响在效果链输出层面，无法靠音量
-     * 静音消除——已由 [NiEqualizer.applySettings] 内部"拉平增益而非 disable"解决。
-     * 此处再包一层淡出/淡入作为兜底，吸收切换瞬间可能残留的微小瞬态。
-     */
+    /** 从设置层重新采样音频效果配置（设置页开关 / 滑块变更后调用）。 */
     fun applyEqualizerSettings() {
-        eqFadeJob?.cancel()
-        val player = exoPlayer ?: run {
-            equalizer.applySettings(currentEqualizerConfig())
-            return
-        }
-        eqFadeJob = scope.launch {
-            val originalVolume = try { player.volume } catch (_: IllegalStateException) { return@launch }
-            val wasPlaying = try { player.isPlaying } catch (_: IllegalStateException) { return@launch }
-            var fadedOut = false
-            if (wasPlaying && originalVolume > 0f) {
-                fadeVolume(player, originalVolume, 0f)
-                fadedOut = true
-            }
-            equalizer.applySettings(currentEqualizerConfig())
-            if (fadedOut && originalVolume > 0f) {
-                fadeVolume(player, 0f, originalVolume)
-            }
-        }
+        audioEffectConfig = audioEffectConfigProvider.current()
     }
 
-    /**
-     * 实时应用均衡器参数（滑块拖动 / 预设点击路径）。
-     *
-     * 仅修改频段增益等参数，不触发效果链重建，直接应用无需静音包装；
-     * 若对每次拖动都做淡入淡出，会打断音乐造成明显卡顿。
-     */
+    /** 实时应用音频效果参数（滑块拖动 / 预设点击路径）。 */
     fun applyEqualizerLive() {
-        equalizer.applySettings(currentEqualizerConfig())
-    }
-
-    /** 将 [player] 音量从 [from] 平滑过渡到 [to]（约 100ms，10 步 × 10ms）。 */
-    private suspend fun fadeVolume(player: ExoPlayer, from: Float, to: Float) {
-        if (from == to) return
-        for (step in 1..EQ_FADE_STEPS) {
-            try {
-                player.volume = from + (to - from) * (step / EQ_FADE_STEPS.toFloat())
-            } catch (_: IllegalStateException) {
-                // 播放器已释放，中止淡入淡出
-                return
-            }
-            delay(EQ_FADE_STEP_DELAY_MS)
-        }
+        audioEffectConfig = audioEffectConfigProvider.current()
     }
 
     private val playerListener = object : Player.Listener {
@@ -660,10 +816,6 @@ class AudioPlaybackManager @Inject constructor(
             _isPlaying.value = isPlaying
             // 成功恢复播放：重置自动重试计数，供下次网络故障再次使用
             if (isPlaying) autoRetryCount = 0
-        }
-
-        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            equalizer.attach(audioSessionId, currentEqualizerConfig())
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -739,6 +891,12 @@ class AudioPlaybackManager @Inject constructor(
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setAudioOutputProvider(
+                SoftwareAudioEffectsProvider(
+                    delegate = AudioTrackAudioOutputProvider.Builder(context).build(),
+                    config = { audioEffectConfig },
+                ),
+            )
             .build()
         // 与视频侧对齐：变速播放时默认保持音调不变
         val restoredSpeed = PlayerSettings.audioSpeedIndex.let { idx ->
@@ -1233,7 +1391,7 @@ class AudioPlaybackManager @Inject constructor(
             return
         }
         // 无 storageId（本地直链/下载缓存），走 MediaMetadataRetriever 本地提取
-        loadLocalAudioCover()
+        loadLocalAudioCover(history)
     }
 
     /** 通过 Storage 抽象层提取音频封面（SMB/WebDAV/ExternalStorage）。 */
@@ -1241,6 +1399,12 @@ class AudioPlaybackManager @Inject constructor(
         val filePath = history.storagePath ?: return
         val fileName = history.url.substringAfterLast('/')
         val fileSize = history.fileSize
+
+        // 用户手动匹配的封面优先于内嵌 / 目录封面，保证重新播放仍展示指定封面
+        OnlineCoverStore.userSelectedPath(context, history.uniqueKey)?.let { userPath ->
+            updateCoverPath(userPath)
+            return
+        }
 
         // 先检查本地缓存：源文件未被外部更新过才命中，避免创建不必要的 Storage 连接
         val cachedPath = thumbnailManager.getCachedAudioCoverPath(sid, filePath, fileSize, 0L)
@@ -1278,14 +1442,17 @@ class AudioPlaybackManager @Inject constructor(
                             // 源文件更新过：服务端 .cover 侧车可能还是旧图，先删旧的再传新的
                             if (staleLocalCache) thumbnailManager.deleteServerAudioCover(storage, file)
                             thumbnailManager.uploadAudioCover(storage, file)
-                        }
-                        if (path != null) {
                             _audioCoverPath.value = path
                             updateCoverPath(path)
                         } else {
-                            // 无本地封面（内嵌 + 同级目录 cover.jpg 均未命中），保持无封面状态
-                            _audioCoverPath.value = null
-                            updateCoverPath(null)
+                            // 无本地封面（内嵌 + 同级目录 cover.jpg 均未命中）→ 尝试在线封面匹配
+                            val onlinePath = resolveOnlineCover(history)
+                            if (onlinePath != null) {
+                                updateCoverPath(onlinePath)
+                            } else {
+                                _audioCoverPath.value = null
+                                updateCoverPath(null)
+                            }
                         }
                     }
                 } finally {
@@ -1301,12 +1468,17 @@ class AudioPlaybackManager @Inject constructor(
         }
     }
 
-    /** 本地文件（下载缓存/SAF content://）直接通过 MediaMetadataRetriever 提取封面。 */
-    private fun loadLocalAudioCover() {
+    /** 本地文件（下载缓存/SAF content://）直接通过 MediaMetadataRetriever 提取封面，无内嵌时尝试在线匹配。 */
+    private fun loadLocalAudioCover(history: HistoryDescriptor) {
         val source = _currentSource as? NxMediaSource.Local ?: return
         audioCoverJob?.cancel()
         audioCoverJob = scope.launch(Dispatchers.IO) {
             try {
+                // 用户手动匹配的封面优先于内嵌封面缓存
+                OnlineCoverStore.userSelectedPath(context, history.uniqueKey)?.let { userPath ->
+                    updateCoverPath(userPath)
+                    return@launch
+                }
                 val uri = source.uri
                 val cacheKey = "local_audio_${md5(uri.toString())}"
                 val cacheFile = File(context.cacheDir, "audio_covers/$cacheKey.jpg")
@@ -1340,9 +1512,14 @@ class AudioPlaybackManager @Inject constructor(
                             updateCoverPath(path)
                         }
                     } else {
-                        // 无内嵌封面，保持无封面状态
-                        _audioCoverPath.value = null
-                        updateCoverPath(null)
+                        // 无内嵌封面 → 尝试在线封面匹配
+                        val onlinePath = resolveOnlineCover(history)
+                        if (onlinePath != null) {
+                            updateCoverPath(onlinePath)
+                        } else {
+                            _audioCoverPath.value = null
+                            updateCoverPath(null)
+                        }
                     }
                 } finally {
                     retriever.release()
@@ -1354,6 +1531,49 @@ class AudioPlaybackManager @Inject constructor(
             }
         }
     }
+
+    /** 本会话内已尝试且未匹配到在线封面的曲目，避免反复请求。 */
+    private val coverMissKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * 在线封面匹配：已缓存 → 直接返回路径；否则按查询词搜索并下载到应用目录。
+     *
+     * 仅在本地/内嵌/目录封面均缺失时调用；失败静默返回 null，不影响播放。
+     */
+    private suspend fun resolveOnlineCover(history: HistoryDescriptor): String? {
+        val key = history.uniqueKey
+        OnlineCoverStore.path(context, key)?.let { return it }
+        if (!coverMissKeys.add(key)) return null
+        val query = buildLyricSearchQuery(
+            title = history.url.substringAfterLast('/'),
+            path = history.storagePath,
+            durationMs = _durationMs.value,
+        ).keyword
+        if (query.isBlank()) return null
+        val url = lyricsSearchService.searchCover(query) ?: return null
+        val bytes = downloadCoverBytes(url) ?: return null
+        val path = OnlineCoverStore.save(context, key, bytes)
+        if (path == null) coverMissKeys.remove(key)
+        return path
+    }
+
+    /** 下载封面图片（限制大小，避免异常大图占内存/磁盘）。 */
+    private fun downloadCoverBytes(url: String): ByteArray? = runCatching {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val request = Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+            )
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val body = response.body ?: return@use null
+            if (body.contentLength() > MAX_ONLINE_COVER_BYTES) return@use null
+            body.bytes().takeIf { it.isNotEmpty() && it.size <= MAX_ONLINE_COVER_BYTES }
+        }
+    }.getOrNull()
 
     /** 字符串 MD5 哈希，用于本地缓存文件名。 */
     private fun md5(input: String): String {
@@ -1422,7 +1642,7 @@ class AudioPlaybackManager @Inject constructor(
         _currentIndex.value = -1
         refreshUpcomingIndices()
         currentHistory = null
-        applyLoadedLyrics(null, null, null, probed = true)
+        applyLoadedLyrics(null, null, null, null, onlineSelected = false, probed = true)
         _playbackError.value = null
         // 播放停止后睡眠定时失去意义，一并清除，避免残留定时暂停后续会话
         sleepTimerJob?.cancel()
@@ -1435,12 +1655,9 @@ class AudioPlaybackManager @Inject constructor(
     fun release() {
         stopService()
         closeStorageAsync()
-        // F-02 爆音修复：取消进行中的均衡器淡入淡出，避免访问已释放的播放器
-        eqFadeJob?.cancel()
         exoPlayer?.removeListener(playerListener)
         exoPlayer?.release()
         exoPlayer = null
-        equalizer.release()
     }
 
     fun setCoverBitmap(bitmap: Bitmap?) {
@@ -1532,11 +1749,8 @@ class AudioPlaybackManager @Inject constructor(
     companion object {
         private const val TAG = "AudioPlaybackManager"
 
-        /** F-02 爆音修复：均衡器淡入淡出步数（10 步 ≈ 100ms）。 */
-        private const val EQ_FADE_STEPS = 10
-
-        /** F-02 爆音修复：均衡器淡入淡出每步间隔（ms）。 */
-        private const val EQ_FADE_STEP_DELAY_MS = 10L
+        /** 在线封面图片大小上限（5 MB）。 */
+        private const val MAX_ONLINE_COVER_BYTES = 5 * 1024 * 1024
 
         /** seek 生效静默期（ms）：seekTo 后此窗口内轮询协程不覆盖 UI 位置。 */
         private const val SEEK_SETTLE_MS = 250L

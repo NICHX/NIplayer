@@ -85,10 +85,13 @@ class AppSettingsBackup @Inject constructor() : BackupItem {
             subtitleOutlineWidth = SubtitleSettings.outlineWidth,
             subtitleOutlineColor = SubtitleSettings.outlineColor,
             subtitleBottomPaddingDp = SubtitleSettings.bottomPaddingDp,
-            // 均衡器（band 索引 -> 增益 mB）
+            // 均衡器（10 段：band 索引 -> 增益 mB；旧版 5 段字段仅用于导入兼容）
             audioEqualizerEnabled = AudioSettings.equalizerEnabled,
             audioEqualizerPresetIndex = AudioSettings.equalizerPresetIndex,
-            audioEqualizerBandLevels = AudioSettings.snapshotBandLevels().ifEmpty { null },
+            audioEqualizerBandLevelsV2 = AudioSettings.snapshotBandLevels().ifEmpty { null },
+            audioEqualizerPreampMb = AudioSettings.equalizerPreampMb,
+            audioEqualizerBalance = AudioSettings.balance,
+            audioEqualizerMono = AudioSettings.mono,
             // 缩略图
             thumbnailGenerate = ThumbnailSettings.generateThumbnail,
             thumbnailGenerateVideo = ThumbnailSettings.generateForVideo,
@@ -173,12 +176,24 @@ class AppSettingsBackup @Inject constructor() : BackupItem {
         s.subtitleOutlineWidth?.let { SubtitleSettings.outlineWidth = it }
         s.subtitleOutlineColor?.let { SubtitleSettings.outlineColor = it }
         s.subtitleBottomPaddingDp?.let { SubtitleSettings.bottomPaddingDp = it }
-        // 均衡器：先恢复频段增益（setBandLevel 会置 -1），再恢复预设索引原始值
-        s.audioEqualizerBandLevels?.forEach { (band, level) ->
-            AudioSettings.setBandLevel(band, level)
+        // 均衡器：先恢复频段增益（restoreBandLevels 不改预设索引），再恢复预设索引原始值
+        val newBands = s.audioEqualizerBandLevelsV2
+        if (newBands != null) {
+            AudioSettings.restoreBandLevels(newBands)
+        } else {
+            // 旧版 5 段备份：60Hz / 230Hz / 910Hz / 3.6k / 14k 映射到新 10 段近似频率档位
+            s.audioEqualizerBandLevels?.forEach { (oldBand, level) ->
+                val newBand = LEGACY_EQ_BAND_MAP.getOrNull(oldBand)
+                if (newBand != null) {
+                    AudioSettings.restoreBandLevels(mapOf(newBand to level))
+                }
+            }
         }
         s.audioEqualizerPresetIndex?.let { AudioSettings.equalizerPresetIndex = it }
         s.audioEqualizerEnabled?.let { AudioSettings.equalizerEnabled = it }
+        s.audioEqualizerPreampMb?.let { AudioSettings.equalizerPreampMb = it }
+        s.audioEqualizerBalance?.let { AudioSettings.balance = it }
+        s.audioEqualizerMono?.let { AudioSettings.mono = it }
         // 缩略图
         s.thumbnailGenerate?.let { ThumbnailSettings.generateThumbnail = it }
         s.thumbnailGenerateVideo?.let { ThumbnailSettings.generateForVideo = it }
@@ -255,6 +270,9 @@ class AppSettingsBackup @Inject constructor() : BackupItem {
  *
  * 字段可空：null 表示该设置项在备份中缺失（旧版备份），恢复时跳过该项，避免误覆盖。
  */
+/** 旧版 5 段均衡器（60/230/910/3.6k/14k Hz）到新版 10 段（31..16k Hz）的近似档位映射。 */
+private val LEGACY_EQ_BAND_MAP = listOf(1, 3, 5, 7, 9)
+
 @JsonClass(generateAdapter = true)
 data class AppSettingsData(
     // 主题
@@ -300,7 +318,13 @@ data class AppSettingsData(
     // 均衡器（band 索引 -> 增益 mB）
     val audioEqualizerEnabled: Boolean? = null,
     val audioEqualizerPresetIndex: Int? = null,
+    /** 旧版 5 段均衡器增益（仅导入兼容使用，新导出写 [audioEqualizerBandLevelsV2]）。 */
     val audioEqualizerBandLevels: Map<Int, Int>? = null,
+    /** 新版 10 段均衡器增益（band 索引 -> mB）。 */
+    val audioEqualizerBandLevelsV2: Map<Int, Int>? = null,
+    val audioEqualizerPreampMb: Int? = null,
+    val audioEqualizerBalance: Float? = null,
+    val audioEqualizerMono: Boolean? = null,
     // 缩略图
     val thumbnailGenerate: Boolean? = null,
     val thumbnailGenerateVideo: Boolean? = null,

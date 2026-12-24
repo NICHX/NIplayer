@@ -50,21 +50,13 @@ import kotlin.uuid.Uuid
 /** 对话框标题/主文字色 */
 @Composable
 private fun dialogOnSurfaceColor(): Color {
-    return if (NiExtraColors.current.isDark) {
-        Color(0xFFE8E8EA)
-    } else {
-        Color(0xFF1C1B1F)
-    }
+    return rememberNiAdaptiveContentColors().textPrimary
 }
 
 /** 对话框分隔线色 */
 @Composable
 private fun dialogDividerColor(): Color {
-    return if (NiExtraColors.current.isDark) {
-        Color.White.copy(alpha = 0.08f)
-    } else {
-        Color.Black.copy(alpha = 0.06f)
-    }
+    return rememberNiAdaptiveContentColors().divider
 }
 
 /**

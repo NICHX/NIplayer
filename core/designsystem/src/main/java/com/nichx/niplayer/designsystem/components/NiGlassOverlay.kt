@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -130,6 +132,8 @@ data class NiGlassOverlayRequest(
     val kind: NiGlassOverlayKind,
     val title: String? = null,
     val anchorBounds: IntRect = IntRect.Zero,
+    /** 强制按深色表面输出自适应内容配色（如叠在 Apple Music 深色播放器上时）。 */
+    val forceDarkSurface: Boolean = false,
     val onDismiss: () -> Unit,
     val content: @Composable () -> Unit,
 )
@@ -255,6 +259,7 @@ fun NiGlassOverlayHost(
                 onDismissRequest = request.onDismiss,
                 title = request.title,
                 bottomInset = bottomInset,
+                forceDarkSurface = request.forceDarkSurface,
             ) {
                 request.content()
             }
@@ -263,6 +268,7 @@ fun NiGlassOverlayHost(
                 show = active,
                 onDismissRequest = request.onDismiss,
                 title = request.title,
+                forceDarkSurface = request.forceDarkSurface,
             ) {
                 request.content()
             }
@@ -401,7 +407,10 @@ private fun DropdownGlassOverlay(
                 .border(NiGlassHairWidth, niGlassBorderColor(), dropdownShape)
                 .padding(vertical = 4.dp),
         ) {
-            request.content()
+            val contentColors = rememberNiAdaptiveContentColors(forceDarkSurface = request.forceDarkSurface)
+            CompositionLocalProvider(LocalContentColor provides contentColors.textPrimary) {
+                request.content()
+            }
         }
     }
 }

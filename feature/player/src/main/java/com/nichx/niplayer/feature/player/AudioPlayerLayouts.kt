@@ -310,17 +310,15 @@ internal fun PortraitLayout(
 
     // 「逐字歌词」开关（设置 → 音频播放器设置 → 外观）。进入播放器时读一次即可 ——
     // 设置页是另一个页面，改完回来会重新组合。
-    val perCharLyrics = remember { PlayerSettings.lyricPerCharEnabled }
+    val perCharLyrics = state.perCharLyrics
     // 「显示翻译」改为播放器内可实时切换：状态由 AudioPlayerScreen 持有（并同步写回设置）。
     val showLyricTranslation = state.showTranslation
     // 「更多 → 歌词」子菜单的入参（三处顶栏 + 横屏共用一个打包对象）
     val lyricMenu = LyricMenuControls(
-        showTranslation = state.showTranslation,
-        hasTranslation = state.hasTranslation,
-        sources = state.lyricSources,
+        isPresentable = state.hasActiveContent || state.hasTranslation || state.lyricSources.isNotEmpty(),
         selectedSource = state.selectedLyricSource,
-        onToggleTranslation = actions.onToggleTranslation,
-        onSourceSelect = actions.onLyricSourceSelect,
+        selectedWordTimed = state.selectedHasWordTiming,
+        onOpenLyrics = actions.onOpenLyrics,
     )
 
     // 简约封面：让封面「浮」起来。两个不同周期的正弦叠加，避免周期性重复感。
@@ -583,6 +581,7 @@ internal fun PortraitLayout(
                             audioStyle = style,
                             onStyleSelect = onStyleSelect,
                             lyricMenu = lyricMenu,
+                            onMatchCover = actions.onMatchCover,
                         )
                     }
                     Box(
@@ -638,6 +637,7 @@ internal fun PortraitLayout(
                 audioStyle = style,
                 onStyleSelect = onStyleSelect,
                 lyricMenu = lyricMenu,
+                            onMatchCover = actions.onMatchCover,
             )
         } else {
         TopBar(
@@ -659,6 +659,7 @@ internal fun PortraitLayout(
             audioStyle = style,
             onStyleSelect = onStyleSelect,
             lyricMenu = lyricMenu,
+                            onMatchCover = actions.onMatchCover,
         )
         }
         }
@@ -724,6 +725,7 @@ internal fun PortraitLayout(
                             audioStyle = style,
                             onStyleSelect = onStyleSelect,
                             lyricMenu = lyricMenu,
+                            onMatchCover = actions.onMatchCover,
                         )
                     }
                 }
@@ -876,6 +878,7 @@ internal fun PortraitLayout(
                                     audioStyle = style,
                                     onStyleSelect = onStyleSelect,
                                     lyricMenu = lyricMenu,
+                            onMatchCover = actions.onMatchCover,
                                 )
                             }
                         }
@@ -1461,16 +1464,14 @@ internal fun LandscapeLayout(
     }
     val landscapeAccent = landscapeCoverAccent?.color ?: MaterialTheme.colorScheme.primary
     val landscapeOnAccent = landscapeCoverAccent?.onColor ?: MaterialTheme.colorScheme.onPrimary
-    val landscapePerCharLyrics = remember { PlayerSettings.lyricPerCharEnabled }
+    val landscapePerCharLyrics = state.perCharLyrics
     // 「显示翻译」改为播放器内可实时切换：状态由 AudioPlayerScreen 持有（并同步写回设置）
     val landscapeShowLyricTranslation = state.showTranslation
     val lyricMenu = LyricMenuControls(
-        showTranslation = state.showTranslation,
-        hasTranslation = state.hasTranslation,
-        sources = state.lyricSources,
+        isPresentable = state.hasActiveContent || state.hasTranslation || state.lyricSources.isNotEmpty(),
         selectedSource = state.selectedLyricSource,
-        onToggleTranslation = actions.onToggleTranslation,
-        onSourceSelect = actions.onLyricSourceSelect,
+        selectedWordTimed = state.selectedHasWordTiming,
+        onOpenLyrics = actions.onOpenLyrics,
     )
     // 大屏（平板/大屏手机横屏）下歌词行数更多，配合 LyricsView 内部字号/行高自适应放大
     val isLargeScreen = LocalConfiguration.current.screenWidthDp >= 800
@@ -1644,6 +1645,7 @@ internal fun LandscapeLayout(
                             audioStyle = style,
                             onStyleSelect = onStyleSelect,
                             lyricMenu = lyricMenu,
+                            onMatchCover = actions.onMatchCover,
                         )
                     }
 

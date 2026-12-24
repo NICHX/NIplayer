@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -65,6 +67,7 @@ fun NiGlassBottomSheet(
     title: String? = null,
     blurRadius: Dp = NiGlassSheetBlurRadius,
     bottomInset: Dp = Dp.Unspecified,
+    forceDarkSurface: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = LocalNiBackdrop.current
@@ -80,6 +83,7 @@ fun NiGlassBottomSheet(
     }
     // 面板半透明底色（backdrop 真模糊路径）与顶部圆角，先在 @Composable 作用域内求值
     val panelSurface = niGlassPanelSurfaceColor()
+    val contentColors = rememberNiAdaptiveContentColors(forceDarkSurface = forceDarkSurface)
     val sheetShape = RoundedCornerShape(
         topStart = NiGlassSheetCornerRadius,
         topEnd = NiGlassSheetCornerRadius,
@@ -126,33 +130,35 @@ fun NiGlassBottomSheet(
                         ),
                 ) {
                     // 内容层：导航栏避让 + 底部 inset（玻璃背景保持贴底）
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .then(
-                                if (bottomInset != Dp.Unspecified) {
-                                    Modifier.padding(bottom = bottomInset)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        if (title != null) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 56.dp, vertical = 16.dp),
-                            )
+                    CompositionLocalProvider(LocalContentColor provides contentColors.textPrimary) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .then(
+                                    if (bottomInset != Dp.Unspecified) {
+                                        Modifier.padding(bottom = bottomInset)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            if (title != null) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = contentColors.textPrimary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 56.dp, vertical = 16.dp),
+                                )
+                            }
+                            content()
                         }
-                        content()
                     }
                 }
             }
