@@ -301,6 +301,8 @@
     <string name="player_lyric_search_unknown">Unknown song</string>
     <string name="player_lyric_search_save_failed">Failed to save online lyrics</string>
     <string name="player_cover_match">Match cover</string>
+    <string name="player_cover_restore_default">Restore default cover</string>
+    <string name="player_cover_restored">Default cover restored</string>
     <string name="player_cover_match_placeholder">Enter song or artist</string>
     <string name="player_cover_match_hint">Enter keywords to search covers</string>
     <string name="player_cover_match_empty">No cover candidates found</string>

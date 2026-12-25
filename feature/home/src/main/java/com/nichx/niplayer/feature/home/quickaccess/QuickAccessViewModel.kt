@@ -102,6 +102,18 @@ class QuickAccessViewModel @Inject constructor(
     val qaThumbnailUrls: StateFlow<Map<String, String>> = _qaThumbnailUrls.asStateFlow()
 
     init {
+        // 音频封面重新匹配 / 恢复默认：按 qaThumbKey(storageId:path) 精确更新
+        viewModelScope.launch {
+            thumbnailManager.audioCoverUpdated.collect { (sid, path) ->
+                val key = "$sid:$path"
+                if (!_qaThumbnailUrls.value.containsKey(key)) return@collect
+                val cover = thumbnailManager.getCachedAudioCoverPath(sid, path)
+                _qaThumbnailUrls.update { map ->
+                    if (cover != null) map + (key to "$cover?t=${System.currentTimeMillis()}") else map - key
+                }
+            }
+        }
+
         // 封面被外部更新（如播放器重新匹配封面）时给对应条目加 ?t= 绕过 Coil 内存缓存
         viewModelScope.launch {
             thumbnailManager.thumbnailUpdated.collect { updatedPath ->

@@ -24,6 +24,9 @@ internal class ThumbnailStore(context: Context) {
     val audioDir = File(context.cacheDir, "audio_cover")
     val imageDir = File(context.cacheDir, "image_thumb")
 
+    /** 用户/在线匹配的音频封面：持久保存在 filesDir，不随缩略图缓存清理丢失，也不污染原始缓存。 */
+    val matchedAudioDir = File(context.filesDir, "matched_audio_cover")
+
     /** 每个缓存目录上次执行容量淘汰的时间戳（节流，避免批量生成时逐张全量扫描）。 */
     private val lastTrimAt = ConcurrentHashMap<String, AtomicLong>()
 

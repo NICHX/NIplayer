@@ -115,6 +115,8 @@ fun AudioPlayerScreen(
         ?: remember { mutableStateOf<LyricSource?>(null) }
     val wordTimedLyricSources by audioPlaybackManager?.wordTimedLyricSources?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(emptySet<LyricSource>()) }
+    val hasMatchedCover by audioPlaybackManager?.hasMatchedCover?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(false) }
     var showTranslation by remember { mutableStateOf(PlayerSettings.lyricTranslationEnabled) }
     var perCharLyrics by remember { mutableStateOf(PlayerSettings.lyricPerCharEnabled) }
     val playbackError by audioPlaybackManager?.playbackError?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<String?>(null) }
@@ -398,6 +400,7 @@ fun AudioPlayerScreen(
             CoverSearchSheet(
                 onDismiss = { showCoverSearch = false },
                 forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC,
+                hasMatchedCover = hasMatchedCover,
             )
         }
 

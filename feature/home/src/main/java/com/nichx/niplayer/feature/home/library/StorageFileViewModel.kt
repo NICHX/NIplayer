@@ -269,9 +269,13 @@ class StorageFileViewModel @Inject constructor(
         }
         viewModelScope.launch {
             thumbnailManager.audioCoverUpdated.collect { (sid, filePath) ->
-                val coverPath = thumbnailManager.getCachedAudioCoverPath(sid, filePath) ?: return@collect
-                _thumbnailUrls.update {
-                    it + (filePath to "$coverPath?t=${System.currentTimeMillis()}")
+                val coverPath = thumbnailManager.getCachedAudioCoverPath(sid, filePath)
+                _thumbnailUrls.update { map ->
+                    if (coverPath != null) {
+                        map + (filePath to "$coverPath?t=${System.currentTimeMillis()}")
+                    } else {
+                        map - filePath
+                    }
                 }
             }
         }

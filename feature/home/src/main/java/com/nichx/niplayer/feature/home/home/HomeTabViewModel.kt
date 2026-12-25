@@ -258,6 +258,34 @@ class HomeTabViewModel @Inject constructor(
             }
         }
 
+        // 音频封面被重新匹配 / 恢复默认后，按 storageId + 路径精确刷新最近播放与快速访问映射
+        viewModelScope.launch {
+            thumbnailManager.audioCoverUpdated.collect { (sid, path) ->
+                val cover = thumbnailManager.getCachedAudioCoverPath(sid, path)
+                val now = System.currentTimeMillis()
+                val plays = recentPlays.value.filter { it.storageId == sid && it.storagePath == path }
+                if (plays.isNotEmpty()) {
+                    _thumbnailUrls.update { map ->
+                        val mutable = map.toMutableMap()
+                        plays.forEach { play ->
+                            if (cover != null) {
+                                mutable[play.url] = "$cover?t=$now"
+                            } else {
+                                mutable.remove(play.url)
+                            }
+                        }
+                        mutable
+                    }
+                }
+                val qaKey = "$sid:$path"
+                if (_qaThumbnailUrls.value.containsKey(qaKey)) {
+                    _qaThumbnailUrls.update { map ->
+                        if (cover != null) map + (qaKey to "$cover?t=$now") else map - qaKey
+                    }
+                }
+            }
+        }
+
         // 缩略图更新（如退出播放后保存最后一帧）后刷新对应条目，
         // 追加 ?t=timestamp 触发 Compose 重组并绕过 Coil 内存缓存
         viewModelScope.launch {

@@ -305,6 +305,7 @@ class ThumbnailManager @Inject constructor(
         require(MediaFileTypes.isAudioFile(file.name)) {
             "generateAudioCover 要求音频文件，收到 ${file.name}"
         }
+        matchedAudioCoverPath(storageId, file.path)?.let { return@withContext it }
         val cacheFile = store.fileFor(store.audioDir, storageId, file.path)
         if (cacheFile.exists() && !store.isAudioCoverStale(storageId, file.path, file.length, file.lastModified)) {
             return@withContext cacheFile.absolutePath
@@ -331,15 +332,17 @@ class ThumbnailManager @Inject constructor(
         result
     }
 
+    /** 匹配封面路径（存放于 filesDir 独立目录，优先级高于内嵌/目录提取的音频封面缓存）。 */
+    private fun matchedAudioCoverPath(storageId: Int, filePath: String): String? =
+        store.cachedPath(store.matchedAudioDir, storageId, filePath)
+
     /**
-     * 写入用户手动匹配的音频封面：覆盖该曲目的音频封面缓存并通知 UI 刷新
-     * （最近播放 / 文件浏览 / 播放历史等监听 [thumbnailUpdated] 的列表会追加 `?t=` 绕过 Coil 内存缓存）。
-     *
-     * 仅在 storageId 有效时调用；无 storageId 的本地直链封面仍走播放器自身的在线封面缓存。
+     * 写入匹配的音频封面：保存在独立目录并通知 UI 刷新。
+     * 不覆盖原始音频封面缓存，因此「恢复默认封面」可直接回落。
      */
     fun setMatchedAudioCover(storageId: Int, filePath: String, bytes: ByteArray): String? = runCatching {
         if (bytes.isEmpty()) return null
-        val target = store.fileFor(store.audioDir, storageId, filePath)
+        val target = store.fileFor(store.matchedAudioDir, storageId, filePath)
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, "${target.name}.tmp")
         tmp.writeBytes(bytes)
@@ -347,11 +350,16 @@ class ThumbnailManager @Inject constructor(
             target.writeBytes(bytes)
             tmp.delete()
         }
-        store.clearNoCover(storageId, filePath)
         _thumbnailUpdated.tryEmit(target.absolutePath)
         _audioCoverUpdated.tryEmit(storageId to filePath)
         target.absolutePath
     }.getOrNull()
+
+    /** 清除匹配封面，回落到原始缓存/内嵌封面，并通知 UI 刷新（封面不存在时由监听方移除映射）。 */
+    fun clearMatchedAudioCover(storageId: Int, filePath: String) {
+        runCatching { store.fileFor(store.matchedAudioDir, storageId, filePath).delete() }
+        _audioCoverUpdated.tryEmit(storageId to filePath)
+    }
 
     // ---------- 图片缩略图 ----------
 
@@ -599,9 +607,10 @@ class ThumbnailManager @Inject constructor(
     fun getCachedThumbnailPath(storageId: Int, filePath: String): String? =
         store.cachedPath(store.videoDir, storageId, filePath)
 
-    /** 本地音频封面缓存路径（存在则返回，否则 null）。 */
+    /** 本地音频封面缓存路径（存在则返回，否则 null）；匹配封面优先。 */
     fun getCachedAudioCoverPath(storageId: Int, filePath: String): String? =
-        store.cachedPath(store.audioDir, storageId, filePath)
+        matchedAudioCoverPath(storageId, filePath)
+            ?: store.cachedPath(store.audioDir, storageId, filePath)
 
     /**
      * 版本感知的本地音频封面查询：源文件在生成之后被改过时返回 null，促使调用方重新生成。
@@ -609,6 +618,7 @@ class ThumbnailManager @Inject constructor(
      * `length` 未知（<= 0）时退化为「有缓存即命中」的旧行为。
      */
     fun getCachedAudioCoverPath(storageId: Int, filePath: String, length: Long, lastModified: Long): String? {
+        matchedAudioCoverPath(storageId, filePath)?.let { return it }
         val path = store.cachedPath(store.audioDir, storageId, filePath) ?: return null
         return path.takeUnless { store.isAudioCoverStale(storageId, filePath, length, lastModified) }
     }

@@ -143,6 +143,27 @@ class PlayHistoryViewModel @Inject constructor(
             }
         }
 
+        // 音频封面重新匹配 / 恢复默认后按 storageId + 路径刷新历史映射
+        viewModelScope.launch {
+            thumbnailManager.audioCoverUpdated.collect { (sid, path) ->
+                val cover = thumbnailManager.getCachedAudioCoverPath(sid, path)
+                val now = System.currentTimeMillis()
+                val items = histories.value.filter { it.storageId == sid && it.storagePath == path }
+                if (items.isEmpty()) return@collect
+                _thumbnailUrls.update { map ->
+                    val mutable = map.toMutableMap()
+                    items.forEach { item ->
+                        if (cover != null) {
+                            mutable[item.url] = "$cover?t=$now"
+                        } else {
+                            mutable.remove(item.url)
+                        }
+                    }
+                    mutable
+                }
+            }
+        }
+
         // 缩略图更新（如退出播放后保存最后一帧）后刷新对应条目，
         // 追加 ?t=timestamp 触发 Compose 重组并绕过 Coil 内存缓存
         viewModelScope.launch {

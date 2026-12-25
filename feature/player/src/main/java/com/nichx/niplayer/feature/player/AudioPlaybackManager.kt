@@ -271,6 +271,10 @@ class AudioPlaybackManager @Inject constructor(
     private val _coverEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val coverEvents: SharedFlow<String> = _coverEvents.asSharedFlow()
 
+    /** 当前曲目是否已有匹配封面（用于「恢复默认封面」入口显示）。 */
+    private val _hasMatchedCover = MutableStateFlow(false)
+    val hasMatchedCover: StateFlow<Boolean> = _hasMatchedCover.asStateFlow()
+
     /** 歌词加载世代号：切歌后旧协程的分阶段写入据此丢弃（@Volatile 保证跨线程可见）。 */
     @Volatile
     private var lyricLoadGeneration = 0
@@ -548,6 +552,7 @@ class AudioPlaybackManager @Inject constructor(
                     saved
                 }
                 if (coverPath != null && isCurrentLoad(generation) && _audioCoverPath.value == null) {
+                    _hasMatchedCover.value = true
                     updateCoverPath(coverPath)
                 }
             }
@@ -578,8 +583,34 @@ class AudioPlaybackManager @Inject constructor(
             }
             coverMissKeys.remove(key)
             if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return@launch
+            _hasMatchedCover.value = true
             updateCoverPath(path)
             _coverEvents.tryEmit(context.getString(R.string.player_cover_match_applied))
+        }
+    }
+
+    /**
+     * 恢复默认封面：清除匹配封面（手动/自动/歌词附带），回落内嵌/目录封面；
+     * 同时记录抑制标记，避免自动匹配立刻重新拉回在线封面。
+     */
+    fun clearMatchedCover() {
+        val history = currentHistory ?: return
+        val key = history.uniqueKey
+        val generation = lyricLoadGeneration
+        val sid = history.storageId
+        val storagePath = history.storagePath
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                OnlineCoverStore.delete(context, key)
+                OnlineCoverStore.markDismissed(context, key)
+                if (sid != null && !storagePath.isNullOrBlank()) {
+                    thumbnailManager.clearMatchedAudioCover(sid, storagePath)
+                }
+            }
+            if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return@launch
+            _hasMatchedCover.value = false
+            refreshAudioCover(history)
+            _coverEvents.tryEmit(context.getString(R.string.player_cover_restored))
         }
     }
 
@@ -1385,6 +1416,7 @@ class AudioPlaybackManager @Inject constructor(
      * 切歌后封面都能同步更新。优先级：本地缓存 → Storage 提取 → API 兜底。
      */
     private fun refreshAudioCover(history: HistoryDescriptor) {
+        _hasMatchedCover.value = OnlineCoverStore.hasSavedCover(context, history.uniqueKey)
         // 受总开关与音频封面开关双重控制
         if (!ThumbnailSettings.generateThumbnail || !ThumbnailSettings.generateForAudio) {
             _audioCoverPath.value = null
@@ -1460,6 +1492,7 @@ class AudioPlaybackManager @Inject constructor(
                             // 无本地封面（内嵌 + 同级目录 cover.jpg 均未命中）→ 尝试在线封面匹配
                             val onlinePath = resolveOnlineCover(history)
                             if (onlinePath != null) {
+                                _hasMatchedCover.value = true
                                 updateCoverPath(onlinePath)
                             } else {
                                 _audioCoverPath.value = null
@@ -1527,6 +1560,7 @@ class AudioPlaybackManager @Inject constructor(
                         // 无内嵌封面 → 尝试在线封面匹配
                         val onlinePath = resolveOnlineCover(history)
                         if (onlinePath != null) {
+                            _hasMatchedCover.value = true
                             updateCoverPath(onlinePath)
                         } else {
                             _audioCoverPath.value = null
@@ -1555,6 +1589,7 @@ class AudioPlaybackManager @Inject constructor(
     private suspend fun resolveOnlineCover(history: HistoryDescriptor): String? {
         val key = history.uniqueKey
         OnlineCoverStore.path(context, key)?.let { return it }
+        if (OnlineCoverStore.isDismissed(context, key)) return null
         if (!coverMissKeys.add(key)) return null
         val query = buildLyricSearchQuery(
             title = history.url.substringAfterLast('/'),

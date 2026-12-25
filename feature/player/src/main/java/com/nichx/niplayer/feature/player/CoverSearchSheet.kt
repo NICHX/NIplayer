@@ -67,6 +67,7 @@ private const val COVER_SEARCH_OVERLAY_ID = "player_cover_search"
 fun CoverSearchSheet(
     onDismiss: () -> Unit,
     forceDarkSurface: Boolean = false,
+    hasMatchedCover: Boolean = false,
     viewModel: CoverSearchViewModel = hiltViewModel(),
 ) {
     DisposableEffect(Unit) {
@@ -85,6 +86,7 @@ fun CoverSearchSheet(
                 CoverSearchSheetContent(
                     viewModel = viewModel,
                     forceDarkSurface = forceDarkSurface,
+                    hasMatchedCover = hasMatchedCover,
                     onDismiss = { currentOnDismiss() },
                 )
             },
@@ -96,6 +98,7 @@ fun CoverSearchSheet(
 private fun CoverSearchSheetContent(
     viewModel: CoverSearchViewModel,
     forceDarkSurface: Boolean,
+    hasMatchedCover: Boolean,
     onDismiss: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -138,6 +141,22 @@ private fun CoverSearchSheetContent(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
+            if (hasMatchedCover) {
+                Text(
+                    text = stringResource(R.string.player_cover_restore_default),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accent,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            keyboard?.hide()
+                            viewModel.restoreDefaultCover()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                Spacer(Modifier.size(4.dp))
+            }
             IconButton(
                 onClick = submit,
                 enabled = !uiState.isSearching && query.isNotBlank(),

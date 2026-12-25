@@ -302,6 +302,8 @@
     <string name="player_lyric_search_unknown">未知歌曲</string>
     <string name="player_lyric_search_save_failed">保存在线歌词失败</string>
     <string name="player_cover_match">匹配封面</string>
+    <string name="player_cover_restore_default">恢复默认封面</string>
+    <string name="player_cover_restored">已恢复默认封面</string>
     <string name="player_cover_match_placeholder">输入歌名或歌手</string>
     <string name="player_cover_match_hint">输入关键词搜索封面</string>
     <string name="player_cover_match_empty">未找到封面候选</string>

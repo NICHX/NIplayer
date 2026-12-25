@@ -124,6 +124,12 @@ class CoverSearchViewModel @Inject constructor(
         _events.value = CoverSearchEvent.Applied
     }
 
+    /** 恢复默认封面（清除匹配封面，回落内嵌/目录封面）。 */
+    fun restoreDefaultCover() {
+        audioPlaybackManager.clearMatchedCover()
+        _events.value = CoverSearchEvent.Applied
+    }
+
     fun consumeEvent() {
         _events.value = null
     }

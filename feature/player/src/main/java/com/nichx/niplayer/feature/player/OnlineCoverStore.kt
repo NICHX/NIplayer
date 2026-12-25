@@ -13,6 +13,27 @@ internal object OnlineCoverStore {
 
     private const val DIRECTORY = "online_covers"
 
+    /** 是否已有匹配封面文件（手动或自动）。 */
+    fun hasSavedCover(context: Context, uniqueKey: String): Boolean = path(context, uniqueKey) != null
+
+    /** 用户请求「恢复默认封面」后记录标记，避免自动匹配再次立即拉回在线封面。 */
+    fun markDismissed(context: Context, uniqueKey: String) {
+        runCatching {
+            val marker = dismissedMarkerFor(context, uniqueKey)
+            marker.parentFile?.mkdirs()
+            marker.writeText("")
+        }
+    }
+
+    fun isDismissed(context: Context, uniqueKey: String): Boolean = runCatching {
+        dismissedMarkerFor(context, uniqueKey).exists()
+    }.getOrDefault(false)
+
+    private fun dismissedMarkerFor(context: Context, uniqueKey: String): File {
+        val file = fileFor(context, uniqueKey)
+        return File(file.parentFile, "${file.name}.dismissed")
+    }
+
     /** 已缓存的封面文件路径（不存在或为空返回 null）。 */
     fun path(context: Context, uniqueKey: String): String? = runCatching {
         val file = fileFor(context, uniqueKey)
@@ -56,6 +77,8 @@ internal object OnlineCoverStore {
         } else {
             runCatching { marker.delete() }
         }
+        // 重新保存封面即取消「恢复默认」抑制
+        runCatching { dismissedMarkerFor(context, uniqueKey).delete() }
         file.absolutePath
     }.getOrNull()
 
