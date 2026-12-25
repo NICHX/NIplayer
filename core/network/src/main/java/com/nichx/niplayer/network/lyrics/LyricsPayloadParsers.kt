@@ -29,8 +29,11 @@ internal object LyricsPayloadParsers {
     fun decodeKugouText(raw: String?): String {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return ""
+        // 已是明文 LRC（含时间轴方括号）时不尝试 Base64，避免 MIME 解码器忽略非法字符产生乱码
+        if (text.contains('[') && text.contains(']')) return text
         return try {
-            String(Base64.getMimeDecoder().decode(text), StandardCharsets.UTF_8)
+            val decoded = String(Base64.getMimeDecoder().decode(text), StandardCharsets.UTF_8)
+            if (decoded.contains('\uFFFD')) text else decoded
         } catch (_: IllegalArgumentException) {
             text
         }
