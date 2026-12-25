@@ -219,6 +219,7 @@ private val CACHE_DIR_NAME_RES = mapOf(
     "audio_cover" to R.string.cache_type_audio_cover,
     "image_thumb" to R.string.cache_type_image_thumb,
     "subtitle" to R.string.cache_type_subtitle,
+    "motion_cover_hls" to R.string.cache_type_motion_cover,
     com.nichx.niplayer.player.kernel.di.PlayerModule.EXO_MEDIA_CACHE_DIR to R.string.cache_type_player_cache,
 )
 

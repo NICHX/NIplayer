@@ -147,16 +147,19 @@ internal data class LyricsTheme(
      * Apple 是（左右各让出 28dp，空白留给外层切换控件显隐）；另两套整项可点、左右让 24dp。
      */
     val tapTargetOnText: Boolean,
+    /** whiteText 主题的整体文字透明度倍率（降低纯白/深墨的视觉硬度）；其它主题忽略。 */
+    val textAlpha: Float = 1f,
 )
 
 /** Apple Music：左对齐白色大字，当前行明亮、其余发散模糊。 */
 internal val AppleLyrics = LyricsTheme(
-    fontBoost = 1.4f,
+    // 字号比原先收敛一档，行距更紧凑；整体文字透明度略降，避免白字过亮压过封面
+    fontBoost = 1.24f,
     // ⚠️ 下面两项沿用黑胶的档位：现状 `if (glassStyle) GLASS_x else VINYL_x` 的 else 分支
     // 同时罩住了 Apple 与黑胶，所以 Apple 拿到的就是 VINYL_ 的值。**不要**改成 Apple 自己的数。
     idleFontRatio = 0.78f,
     letterSpacing = 0.2.sp,
-    sentenceGap = 20.dp,
+    sentenceGap = 14.dp,
     focusFraction = 0.34f,
     textAlign = TextAlign.Start,
     whiteText = true,
@@ -168,6 +171,7 @@ internal val AppleLyrics = LyricsTheme(
     interlude = true,
     seekOnFirstTap = true,
     tapTargetOnText = true,
+    textAlpha = 0.86f,
 )
 
 /** 黑胶：居中，当前句放大 + 主题色光晕 + 整行轻微放大（唱片封面的语言）。 */

@@ -201,17 +201,23 @@ fun SettingsScreen(
             }
     }
     val normalizedQuery = searchQuery.trim().lowercase()
-    val filteredEntries = if (normalizedQuery.isEmpty()) {
-        emptyList()
-    } else {
-        val tokens = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        SettingsEntry.entries.filter { entry ->
-            val title = context.getString(entry.titleRes)
-            val subtitle = entry.subtitleRes?.let { context.getString(it) }.orEmpty()
-            val haystack = "$title $subtitle ${settingsSearchAliases(entry)} ${entry.name}".lowercase()
-            tokens.all { haystack.contains(it) }
-        }
+    val settingTitle = stringResource(R.string.settings_entry_audio_player)
+    val videoTitle = stringResource(R.string.settings_entry_player)
+    val equalizerTitle = stringResource(R.string.settings_entry_equalizer)
+    val secondaryIndex = remember(
+        context,
+        settingTitle,
+        videoTitle,
+        equalizerTitle,
+    ) {
+        buildSecondarySettingsIndex(context, settingTitle, videoTitle, equalizerTitle)
     }
+    val filteredEntries = filterSettingsSearchRecords(normalizedQuery, topLevelSearchRecords(context)).mapNotNull { record ->
+        SettingsEntry.entries.firstOrNull { it.name == record.id }
+    }
+    val secondaryMatches = filterSettingsSearchRecords(normalizedQuery, secondaryIndex.first)
+    val secondaryByParent = secondaryIndex.second
+    val filteredSecondarySettings = secondaryMatches.mapNotNull { secondaryByParent[it.id] }
 
     NiScaffold(
         topBar = { NiTopBar(title = stringResource(R.string.home_tab_settings)) },
@@ -274,7 +280,7 @@ fun SettingsScreen(
                     )
                 }
                 item(key = "search_result_card") {
-                    if (filteredEntries.isEmpty()) {
+                    if (filteredEntries.isEmpty() && filteredSecondarySettings.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -292,6 +298,23 @@ fun SettingsScreen(
                         SettingsGroupCard(
                             entries = filteredEntries,
                             onItemClick = handleEntryClick,
+                        )
+                    }
+                }
+                if (filteredSecondarySettings.isNotEmpty()) {
+                    item(key = "search_secondary_label") {
+                        Text(
+                            text = stringResource(R.string.settings_search_secondary_results),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
+                        )
+                    }
+                    item(key = "search_secondary_card") {
+                        SecondarySettingsCard(
+                            items = filteredSecondarySettings,
+                            onItemClick = { item -> handleEntryClick(item.parent) },
                         )
                     }
                 }
@@ -381,6 +404,225 @@ private fun SettingsSearchField(
         },
         singleLine = true,
     )
+}
+
+/** 二级设置项（可直接定位到所属设置页）。 */
+data class SecondarySettingItem(
+    val id: String,
+    val titleRes: Int,
+    val subtitleRes: Int?,
+    val parent: SettingsEntry,
+    val aliases: String,
+)
+
+private fun topLevelSearchRecords(context: android.content.Context): List<SettingsSearchRecord> =
+    SettingsEntry.entries.map { entry ->
+        SettingsSearchRecord(
+            id = entry.name,
+            title = context.getString(entry.titleRes),
+            subtitle = entry.subtitleRes?.let(context::getString).orEmpty(),
+            aliases = settingsSearchAliases(entry),
+        )
+    }
+
+/**
+ * 构建二级设置搜索索引：返回（记录列表, recordId -> 二级项）。
+ *
+ * 覆盖音频播放器设置、播放器设置与均衡器页中对用户有意义的开关项，
+ * 结果统一归到所属二级页面。
+ */
+private fun buildSecondarySettingsIndex(
+    context: android.content.Context,
+    audioTitle: String,
+    videoTitle: String,
+    equalizerTitle: String,
+): Pair<List<SettingsSearchRecord>, Map<String, SecondarySettingItem>> {
+    val items = mutableListOf<SecondarySettingItem>()
+    fun add(id: String, titleRes: Int, subtitleRes: Int?, parent: SettingsEntry, aliases: String) {
+        items += SecondarySettingItem(id, titleRes, subtitleRes, parent, aliases)
+    }
+    // 音频播放器设置
+    add(
+        "audio_remember_progress", R.string.player_remember_audio_progress,
+        R.string.player_remember_audio_progress_desc, SettingsEntry.AUDIO_PLAYER,
+        "音频进度 断点续播 记忆 有声书 播客 progress resume remember",
+    )
+    add(
+        "audio_progress_threshold", R.string.player_audio_progress_threshold,
+        R.string.player_audio_progress_threshold_title, SettingsEntry.AUDIO_PLAYER,
+        "进度门槛 时长 分钟 threshold duration",
+    )
+    add(
+        "audio_pitch_preserve", R.string.player_pitch_preserve,
+        R.string.player_pitch_preserve_desc, SettingsEntry.AUDIO_PLAYER,
+        "音调保持 变速 不变调 pitch preservation",
+    )
+    add(
+        "audio_crossfade", R.string.player_audio_crossfade,
+        R.string.player_audio_crossfade_desc, SettingsEntry.AUDIO_PLAYER,
+        "切歌 淡入淡出 过渡 混音 crossfade fade",
+    )
+    add(
+        "audio_usb_bit_perfect", R.string.player_usb_bit_perfect,
+        R.string.player_usb_bit_perfect_active_desc, SettingsEntry.AUDIO_PLAYER,
+        "usb 独占 bit-perfect 独占输出 采样率 位深 dac exclusive",
+    )
+    add(
+        "audio_appearance", R.string.player_audio_appearance,
+        R.string.player_audio_appearance_apple_music, SettingsEntry.AUDIO_PLAYER,
+        "外观 黑胶 简约 封面 apple music vinyl glass style",
+    )
+    add(
+        "audio_lyric_per_char", R.string.player_lyric_per_char,
+        R.string.player_lyric_per_char_desc, SettingsEntry.AUDIO_PLAYER,
+        "逐字歌词 高亮 卡拉ok lyrics per char highlight",
+    )
+    add(
+        "audio_lyric_amll", R.string.player_lyric_amll,
+        R.string.player_lyric_amll_desc, SettingsEntry.AUDIO_PLAYER,
+        "amll 逐字特效 呼吸 缩放 辉光 effects",
+    )
+    add(
+        "audio_lyric_translation", R.string.player_lyric_translation,
+        R.string.player_lyric_translation_desc, SettingsEntry.AUDIO_PLAYER,
+        "歌词翻译 译文 translation translate",
+    )
+    add(
+        "audio_auto_motion_cover", R.string.player_auto_motion_cover,
+        R.string.player_auto_motion_cover_desc, SettingsEntry.AUDIO_PLAYER,
+        "自动应用动态封面 动态封面 apple motion cover",
+    )
+    add(
+        "audio_aurora_mode", R.string.player_apple_aurora_mode,
+        R.string.player_apple_aurora_mode_follow_desc, SettingsEntry.AUDIO_PLAYER,
+        "极光 背景 柔和 始终深色 关闭 跟随封面 aurora background soft dark off",
+    )
+    add(
+        "audio_aurora_rhythm", R.string.player_apple_aurora_rhythm,
+        R.string.player_apple_aurora_rhythm_desc, SettingsEntry.AUDIO_PLAYER,
+        "极光 律动 节奏 节拍 动效 音乐 aurora rhythm beat pulse",
+    )
+    add(
+        "audio_cover_font", R.string.player_cover_font,
+        R.string.player_cover_font_desc, SettingsEntry.AUDIO_PLAYER,
+        "生成封面 字体 手写体 cover font",
+    )
+    add(
+        "audio_lyric_providers", R.string.settings_lyric_providers_group,
+        R.string.settings_lyric_provider_hint, SettingsEntry.AUDIO_PLAYER,
+        "歌词来源 在线歌词 网易云 qq 酷狗 酷我 lrclib lyric provider",
+    )
+    // 播放器（视频）设置
+    add(
+        "video_decoder", R.string.settings_entry_player,
+        R.string.settings_entry_player_sub, SettingsEntry.PLAYER,
+        "视频 解码 硬解 软解 内核 decoder kernel hardware",
+    )
+    add(
+        "video_subtitle", R.string.player_subtitle_title,
+        R.string.settings_entry_player_sub, SettingsEntry.PLAYER,
+        "字幕 外挂 字体 描边 subtitle",
+    )
+    // 均衡器页
+    add(
+        "equalizer_eq", R.string.settings_entry_equalizer,
+        R.string.settings_entry_equalizer_sub, SettingsEntry.EQUALIZER,
+        "均衡器 前级 声道 平衡 单声道 低音 高音 equalizer preamp balance mono",
+    )
+    val records = items.map { item ->
+        val parentLabel = when (item.parent) {
+            SettingsEntry.AUDIO_PLAYER -> audioTitle
+            SettingsEntry.PLAYER -> videoTitle
+            SettingsEntry.EQUALIZER -> equalizerTitle
+            else -> ""
+        }
+        SettingsSearchRecord(
+            id = item.id,
+            title = context.getString(item.titleRes),
+            subtitle = item.subtitleRes?.let(context::getString).orEmpty(),
+            parentLabel = parentLabel,
+            aliases = item.aliases,
+        )
+    }
+    return records to items.associateBy { it.id }
+}
+
+@Composable
+private fun SecondarySettingsCard(
+    items: List<SecondarySettingItem>,
+    onItemClick: (SecondarySettingItem) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(NiExtraColors.current.surfaceLevel2),
+    ) {
+        Column {
+            items.forEachIndexed { index, item ->
+                SecondarySettingRow(item) { onItemClick(item) }
+                if (index < items.size - 1) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 56.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondarySettingRow(
+    item: SecondarySettingItem,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(item.parent.iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = item.parent.icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
+            Text(
+                text = stringResource(item.titleRes),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            item.subtitleRes?.let { subRes ->
+                Text(
+                    text = stringResource(subRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.outline,
+        )
+    }
 }
 
 /** 设置项搜索别名：覆盖二级页内的常见功能关键词（中英文），让用户搜「歌词 / 均衡器 / 字幕」也能定位到对应设置页。 */

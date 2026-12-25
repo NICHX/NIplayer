@@ -322,6 +322,9 @@
     <string name="player_cover_tab_static">静态封面</string>
     <string name="player_cover_tab_motion">动态封面</string>
     <string name="player_cover_motion_badge">动态</string>
+    <string name="player_cover_preview">预览动态封面</string>
+    <string name="player_cover_preview_title">动态封面预览</string>
+    <string name="player_cover_preview_apply">应用</string>
     <string name="player_cover_motion_hint">输入歌名或歌手搜索 Apple Music 动态封面</string>
     <string name="player_cover_motion_empty">未找到可用动态封面</string>
     <string name="player_cover_motion_failed">动态封面搜索失败</string>

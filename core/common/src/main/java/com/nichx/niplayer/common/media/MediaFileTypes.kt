@@ -30,6 +30,8 @@ object MediaFileTypes {
     val AUDIO_EXTENSIONS: Set<String> = setOf(
         "mp3", "wav", "flac", "ogg", "aac", "ape", "wma", "ac3",
         "m4a", "opus", "amr", "pcm",
+        // 冷门无损 / 封装：AIFF、DSD（DSF/DFF）、SACD ISO、CUE 分轨
+        "aiff", "aif", "aifc", "dsf", "dff", "iso", "cue",
     )
 
     /** 图片文件扩展名集合。 */

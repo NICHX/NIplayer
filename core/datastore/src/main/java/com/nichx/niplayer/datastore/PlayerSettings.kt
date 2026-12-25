@@ -12,6 +12,26 @@ import com.tencent.mmkv.MMKV
 enum class AudioPlayerStyle { VINYL, GLASS, APPLE_MUSIC }
 
 /**
+ * Apple Music 极光背景档位。
+ *
+ * - [FOLLOW_COVER]：跟随封面明暗（浅色封面用浅色极光 + 深色前景，深色封面用深色极光）。
+ * - [SOFT]：柔和模式，降低色板饱和度/对比度与流动强度。
+ * - [ALWAYS_DARK]：始终使用深色极光与白色前景。
+ * - [OFF]：关闭流光极光，回落为封面色彩网格或纯色渐变。
+ */
+enum class AppleAuroraMode(val key: String) {
+    FOLLOW_COVER("follow_cover"),
+    SOFT("soft"),
+    ALWAYS_DARK("always_dark"),
+    OFF("off");
+
+    companion object {
+        fun fromKey(key: String?): AppleAuroraMode =
+            entries.firstOrNull { it.key == key } ?: FOLLOW_COVER
+    }
+}
+
+/**
  * 播放器偏好设置（MMKV）。
  *
  * - [longPressSpeed]：长按画面时临时切换到的倍速（松手恢复），默认 2.0x。
@@ -43,6 +63,11 @@ object PlayerSettings {
     private const val KEY_LYRIC_TRANSLATION = "player_lyric_translation"
     private const val KEY_LYRIC_AMLL_EFFECTS = "player_lyric_amll_effects"
     private const val KEY_AUTO_MOTION_COVER = "player_auto_motion_cover"
+    private const val KEY_AUTO_MOTION_COVER_WIFI_ONLY = "player_auto_motion_cover_wifi_only"
+    private const val KEY_AUTO_ONLINE_LYRIC = "player_auto_online_lyric"
+    private const val KEY_LYRIC_WIDGET_TEXT_SIZE_SP = "player_lyric_widget_text_size_sp"
+    private const val KEY_APPLE_AURORA_RHYTHM = "player_apple_aurora_rhythm"
+    private const val KEY_APPLE_AURORA_MODE = "player_apple_aurora_mode"
     private const val KEY_APPLE_AURORA_ALWAYS_DARK = "player_apple_aurora_always_dark"
     private const val KEY_AUDIO_CROSSFADE = "player_audio_crossfade"
     private const val KEY_USB_BIT_PERFECT = "player_usb_bit_perfect"
@@ -113,15 +138,58 @@ object PlayerSettings {
         get() = mmkv.decodeBool(KEY_AUTO_MOTION_COVER, true)
         set(value) { mmkv.encode(KEY_AUTO_MOTION_COVER, value) }
 
+    /** 仅在 Wi-Fi（非计费网络）下自动匹配动态封面；默认 true，避免消耗蜂窝流量。 */
+    var autoMotionCoverWifiOnly: Boolean
+        get() = mmkv.decodeBool(KEY_AUTO_MOTION_COVER_WIFI_ONLY, true)
+        set(value) { mmkv.encode(KEY_AUTO_MOTION_COVER_WIFI_ONLY, value) }
+
     /**
-     * Apple Music 风格极光背景「保持深色」开关。默认 **false**。
+     * 无本地歌词时自动在线匹配一次并缓存；默认 true。
      *
-     * false：跟随封面明暗自动切换——浅色封面用浅色极光 + 深色前景，深色封面用深色极光 + 白色前景；
-     * true：无论封面明暗都使用深色极光（保留旧版观感）。
+     * 仅在用户启用的歌词来源中搜索，结果自动写入在线歌词缓存并应用；可在设置中关闭。
      */
+    var autoOnlineLyricEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_AUTO_ONLINE_LYRIC, true)
+        set(value) { mmkv.encode(KEY_AUTO_ONLINE_LYRIC, value) }
+
+    /** 桌面歌词小组件正文字号候选（sp）。 */
+    val LYRIC_WIDGET_TEXT_SIZE_OPTIONS: List<Int> = listOf(14, 16, 20)
+
+    /** 桌面歌词小组件正文字号（sp），默认 16。 */
+    var lyricWidgetTextSizeSp: Int
+        get() = mmkv.decodeInt(KEY_LYRIC_WIDGET_TEXT_SIZE_SP, 16)
+            .takeIf { it in LYRIC_WIDGET_TEXT_SIZE_OPTIONS } ?: 16
+        set(value) { mmkv.encode(KEY_LYRIC_WIDGET_TEXT_SIZE_SP, value) }
+
+    /**
+     * Apple Music 极光背景档位。默认 [AppleAuroraMode.FOLLOW_COVER]。
+     *
+     * 兼容旧设置 `appleAuroraAlwaysDarkEnabled`：首次读取时若旧值为 true 迁移为
+     * [AppleAuroraMode.ALWAYS_DARK]，否则迁移为 [AppleAuroraMode.FOLLOW_COVER]。
+     */
+    var appleAuroraMode: AppleAuroraMode
+        get() {
+            val stored = mmkv.decodeString(KEY_APPLE_AURORA_MODE)
+            if (stored != null) return AppleAuroraMode.fromKey(stored)
+            val legacy = mmkv.decodeBool(KEY_APPLE_AURORA_ALWAYS_DARK, false)
+            val migrated = if (legacy) AppleAuroraMode.ALWAYS_DARK else AppleAuroraMode.FOLLOW_COVER
+            mmkv.encode(KEY_APPLE_AURORA_MODE, migrated.key)
+            mmkv.removeValueForKey(KEY_APPLE_AURORA_ALWAYS_DARK)
+            return migrated
+        }
+        set(value) { mmkv.encode(KEY_APPLE_AURORA_MODE, value.key) }
+
+    /** 极光背景是否跟随音乐节奏律动（能量/节拍驱动流动速度与亮度）。默认 true。 */
+    var appleAuroraRhythmEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_APPLE_AURORA_RHYTHM, true)
+        set(value) { mmkv.encode(KEY_APPLE_AURORA_RHYTHM, value) }
+
+    /** 旧布尔设置的兼容别名；新代码统一使用 [appleAuroraMode]。 */
     var appleAuroraAlwaysDarkEnabled: Boolean
-        get() = mmkv.decodeBool(KEY_APPLE_AURORA_ALWAYS_DARK, false)
-        set(value) { mmkv.encode(KEY_APPLE_AURORA_ALWAYS_DARK, value) }
+        get() = appleAuroraMode == AppleAuroraMode.ALWAYS_DARK
+        set(value) {
+            appleAuroraMode = if (value) AppleAuroraMode.ALWAYS_DARK else AppleAuroraMode.FOLLOW_COVER
+        }
 
     /**
      * 切歌过渡混音（淡出旧曲 + 淡入新曲）开关。默认 **true**。

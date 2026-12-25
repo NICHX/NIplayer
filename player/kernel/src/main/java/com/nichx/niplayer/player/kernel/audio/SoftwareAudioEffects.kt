@@ -31,11 +31,13 @@ import kotlin.math.sin
 class SoftwareAudioEffectsProvider(
     delegate: AudioOutputProvider,
     private val config: () -> AudioEffectConfig,
+    /** 是否向 [AudioRhythmBus] 输出节奏分析数据（仅音频播放器需要）。 */
+    private val rhythmEnabled: () -> Boolean = { false },
 ) : ForwardingAudioOutputProvider(delegate) {
 
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
         val delegateOutput = super.getAudioOutput(config)
-        return SoftwareEffectsAudioOutput(delegateOutput, config, this.config)
+        return SoftwareEffectsAudioOutput(delegateOutput, config, this.config, rhythmEnabled)
     }
 
     /**
@@ -60,6 +62,7 @@ private class SoftwareEffectsAudioOutput(
     delegate: AudioOutput,
     outputConfig: AudioOutputProvider.OutputConfig,
     private val config: () -> AudioEffectConfig,
+    private val rhythmEnabled: () -> Boolean,
 ) : ForwardingAudioOutput(delegate) {
 
     private val sampleRate: Int = outputConfig.sampleRate
@@ -85,13 +88,36 @@ private class SoftwareEffectsAudioOutput(
 
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         val effects = config()
-        if (supported && buffer !== pending && effects.chainActive) {
-            prepare(effects)
-            runCatching { process(buffer, buffer.position(), buffer.limit(), effects) }
+        if (supported && buffer !== pending) {
+            // 节奏分析旁路读取原始 PCM（不改样本，bit-perfect 可共存）
+            if (rhythmEnabled()) {
+                runCatching { feedRhythm(buffer, buffer.position(), buffer.limit()) }
+            }
+            if (effects.chainActive) {
+                prepare(effects)
+                runCatching { process(buffer, buffer.position(), buffer.limit(), effects) }
+            }
         }
         val result = super.write(buffer, encodedAccessUnitCount, presentationTimeUs)
         pending = if (buffer.hasRemaining()) buffer else null
         return result
+    }
+
+    /** 把当前缓冲按帧混合成单声道样本送入节奏检测器。 */
+    private fun feedRhythm(buffer: ByteBuffer, start: Int, end: Int) {
+        val frameBytes = bytesPerSample * channels
+        if (frameBytes <= 0) return
+        AudioRhythmBus.beginBuffer(sampleRate)
+        var index = start
+        while (index + frameBytes <= end) {
+            var mono = 0.0
+            for (channel in 0 until channels) {
+                mono += readSample(buffer, index + channel * bytesPerSample)
+            }
+            AudioRhythmBus.accumulate((mono / channels).toFloat().coerceIn(-1f, 1f))
+            index += frameBytes
+        }
+        AudioRhythmBus.finishBuffer()
     }
 
     override fun flush() {

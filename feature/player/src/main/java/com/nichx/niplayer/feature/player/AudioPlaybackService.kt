@@ -73,12 +73,9 @@ class AudioPlaybackService : MediaSessionService() {
         )
         val player = playbackManager.getPlayer()
         if (player == null) {
-            // 播放器尚未就绪（典型场景：进程被回收后系统因媒体按钮/媒体恢复重新创建本服务）。
-            // 此时无法建立 MediaSession，也无法发布媒体通知。**不需要**自行进入前台兜底：
-            // media3 的 MediaSessionService.onStartCommand 在 onGetSession 返回 null 且本服务
-            // 从未被启动过时会调用 stopSelfSafely()（其注释明确写明「防止系统因未进入前台而
-            // 销毁服务并抛异常」），前台服务契约由 media3 兜住。
-            // 此处直接返回，等待播放路径（player 就绪后）重新 startService() 创建带会话的实例。
+            // 播放器尚未就绪（进程重建后系统拉起本服务等情况）：没有会话可承载前台通知，
+            // 立即 stopSelf，避免 startForegroundService 超时未调用 startForeground 触发崩溃。
+            stopSelf()
             return
         }
         val forwardingPlayer = object : ForwardingPlayer(player) {
@@ -101,6 +98,19 @@ class AudioPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, forwardingPlayer).build()
         player.addListener(notificationListener)
         startForeground(NOTIFICATION_ID, buildNotification(mediaSession!!))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        // 每次 startForegroundService 都要求在超时前调用 startForeground；
+        // 服务已存在时 onCreate 不会再次执行（例如切歌再次 startService），必须在这里补上。
+        val session = mediaSession
+        if (session != null) {
+            startForeground(NOTIFICATION_ID, buildNotification(session))
+        } else {
+            stopSelf()
+        }
+        return result
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

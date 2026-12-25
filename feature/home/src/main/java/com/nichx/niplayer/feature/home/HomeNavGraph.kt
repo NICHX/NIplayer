@@ -34,6 +34,8 @@ import com.nichx.niplayer.feature.home.settings.ThemeScreen
 import com.nichx.niplayer.feature.home.settings.TransferScreen
 import com.nichx.niplayer.feature.home.settings.VideoPlayerSettingsScreen
 import com.nichx.niplayer.navigation.Routes
+import com.nichx.niplayer.player.kernel.audio.UsbBitPerfectState
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * :feature:home 导航图的宿主侧状态。
@@ -85,6 +87,7 @@ fun NavGraphBuilder.homeNavGraph(
     onApplyEqualizerToPlayer: () -> Unit,
     onApplyEqualizerLive: () -> Unit,
     onApplyUsbBitPerfectSettings: () -> Unit = {},
+    usbBitPerfectState: StateFlow<UsbBitPerfectState>? = null,
 ) {
     composable(
         route = Routes.Home.ROOT,
@@ -211,6 +214,7 @@ fun NavGraphBuilder.homeNavGraph(
         AudioPlayerSettingsScreen(
             onBack = navController.navBack(),
             onUsbBitPerfectChanged = onApplyUsbBitPerfectSettings,
+            usbBitPerfectState = usbBitPerfectState,
         )
     }
     composable(

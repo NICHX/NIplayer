@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -79,6 +80,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nichx.niplayer.datastore.AppleAuroraMode
 import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
@@ -302,11 +304,12 @@ internal fun PortraitLayout(
             coverPath = coverFile,
             fallbackSeed = title.hashCode(),
             fallbackTint = MaterialTheme.colorScheme.primary,
-            forceDark = PlayerSettings.appleAuroraAlwaysDarkEnabled,
+            auroraMode = PlayerSettings.appleAuroraMode,
         )
     } else {
         AppleArtworkPalette.fallback(title.hashCode(), MaterialTheme.colorScheme.primary)
     }
+    val appleAuroraMode = if (isAppleSkeleton) PlayerSettings.appleAuroraMode else AppleAuroraMode.FOLLOW_COVER
     // 浅色极光：前景由白色切换成深墨色（顶栏 / 控件 / 歌名 / 歌词 / 进度条统一跟随）
     val appleLight = isAppleSkeleton && applePalette.isLight
     val appleInk = if (appleLight) ChromeDarkInk else Color.White
@@ -530,12 +533,28 @@ internal fun PortraitLayout(
                 seam = if (showLyrics) 0.dp else coverHeight,
                 lightTone = appleLight,
             )
+        } else if (appleAuroraMode == AppleAuroraMode.OFF) {
+            // 关闭极光且无封面：回落到纯色渐变，避免空白黑底
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                applePalette.shadow,
+                                applePalette.dominant,
+                                applePalette.secondary,
+                            ),
+                        ),
+                    ),
+            )
         }
         // 动态流光背景：无封面时作为整屏兜底；有封面时半透明叠加在色彩网格之上
         // （封面横幅随后盖在其上，所以封面本身仍保持清晰）。
         AppleFlowingLightBackdrop(
             palette = applePalette,
             isPlaying = isPlaying,
+            auroraMode = appleAuroraMode,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (coverFile == null) 1f else APPLE_FLOW_OVERLAY_ALPHA },
@@ -1525,7 +1544,7 @@ internal fun LandscapeLayout(
             coverPath = landscapeCoverFile,
             fallbackSeed = title.hashCode(),
             fallbackTint = MaterialTheme.colorScheme.primary,
-            forceDark = PlayerSettings.appleAuroraAlwaysDarkEnabled,
+            auroraMode = PlayerSettings.appleAuroraMode,
         )
     } else {
         AppleArtworkPalette.fallback(title.hashCode(), MaterialTheme.colorScheme.primary)

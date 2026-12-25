@@ -1,7 +1,10 @@
 package com.nichx.niplayer.network.apple
 
+import android.content.Context
+import android.content.SharedPreferences
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -58,6 +61,7 @@ internal data class AppleAlbumCandidate(
 @Singleton
 class AppleMusicCatalog @Inject constructor(
     okHttpClient: OkHttpClient,
+    @ApplicationContext context: Context,
 ) {
 
     private val moshi: Moshi = Moshi.Builder().build()
@@ -66,7 +70,9 @@ class AppleMusicCatalog @Inject constructor(
         .followSslRedirects(false)
         .build()
 
-    private val token = WebToken()
+    private val token = WebToken(
+        context.applicationContext.getSharedPreferences(TOKEN_PREFS_NAME, Context.MODE_PRIVATE),
+    )
     private val searchCache = ConcurrentHashMap<String, CachedSearch>()
 
     /**
@@ -211,44 +217,88 @@ class AppleMusicCatalog @Inject constructor(
         return out.toByteArray()
     }
 
-    private inner class WebToken {
+    private inner class WebToken(private val prefs: SharedPreferences) {
         private var value: String? = null
         private var expiresAt: Long = 0L
         private var forceRefresh = false
+        private var failureCount = 0
         private val retryAfter = mutableMapOf<String, Long>()
 
         @Synchronized
         fun get(region: String): String? {
             val now = System.currentTimeMillis()
+            // 内存有效：直接复用
             value?.takeIf { expiresAt > now }?.let { return it }
+            // 进程重启后从磁盘恢复未过期 token，避免每次启动重新抓网页
+            if (!forceRefresh) {
+                val saved = prefs.getString(KEY_TOKEN, null)
+                val savedExp = prefs.getLong(KEY_EXPIRES_AT, 0L)
+                if (!saved.isNullOrBlank() && savedExp > now) {
+                    value = saved
+                    expiresAt = savedExp
+                    return saved
+                }
+            }
             value = null
             if (now < (retryAfter[region] ?: 0L)) return null
-            retryAfter[region] = now + 60_000L
             val discoveryUrl = if (forceRefresh) {
                 "https://music.apple.com/$region/new?l=en-US&refresh=$now"
             } else {
                 "https://music.apple.com/$region/new?l=en-US"
             }
-            val html = executeGet(discoveryUrl, null)?.takeIf { it.status == 200 }?.body ?: return null
-            val bundleUrl = AppleMusicParser.findIndexBundleUrl(html) ?: return null
-            val bundle = executeGet(bundleUrl, null)?.takeIf { it.status == 200 }?.body ?: return null
-            val discovered = AppleMusicParser.findDeveloperToken(bundle, now) ?: return null
-            val exp = AppleMusicParser.jwtExpiryMillis(discovered) ?: return null
-            val until = min(exp - 60_000L, now + 3_600_000L)
-            if (until <= now) return null
+            val html = executeGet(discoveryUrl, null)?.takeIf { it.status == 200 }?.body
+            if (html == null) {
+                scheduleRetry(region, now)
+                return null
+            }
+            val bundleUrl = AppleMusicParser.findIndexBundleUrl(html)
+            if (bundleUrl == null) {
+                // 网页结构变化：不立即狂刷，按指数退避稍后重试，本次静默降级
+                scheduleRetry(region, now)
+                return null
+            }
+            val bundle = executeGet(bundleUrl, null)?.takeIf { it.status == 200 }?.body
+            val discovered = bundle?.let { AppleMusicParser.findDeveloperToken(it, now) }
+            if (discovered == null) {
+                scheduleRetry(region, now)
+                return null
+            }
+            val exp = AppleMusicParser.jwtExpiryMillis(discovered) ?: run {
+                scheduleRetry(region, now)
+                return null
+            }
+            val until = exp - 60_000L
+            if (until <= now) {
+                scheduleRetry(region, now)
+                return null
+            }
             value = discovered
             expiresAt = until
             forceRefresh = false
+            failureCount = 0
             retryAfter.clear()
+            prefs.edit()
+                .putString(KEY_TOKEN, discovered)
+                .putLong(KEY_EXPIRES_AT, until)
+                .apply()
             return discovered
+        }
+
+        private fun scheduleRetry(region: String, now: Long) {
+            failureCount++
+            val shift = (failureCount - 1).coerceAtMost(5)
+            val delayMs = (60_000L shl shift).coerceAtMost(MAX_TOKEN_RETRY_DELAY_MS)
+            retryAfter[region] = now + delayMs
         }
 
         @Synchronized
         fun invalidate(tokenValue: String) {
             if (value == tokenValue) {
                 value = null
+                expiresAt = 0L
                 forceRefresh = true
                 retryAfter.clear()
+                prefs.edit().remove(KEY_TOKEN).remove(KEY_EXPIRES_AT).apply()
             }
         }
     }
@@ -258,6 +308,11 @@ class AppleMusicCatalog @Inject constructor(
     private data class CachedSearch(val candidates: List<AppleMotionCandidate>, val timestampMs: Long)
 
     companion object {
+        private const val TOKEN_PREFS_NAME = "apple_music_token"
+        private const val KEY_TOKEN = "developer_token"
+        private const val KEY_EXPIRES_AT = "expires_at"
+        private const val MAX_TOKEN_RETRY_DELAY_MS = 30 * 60_000L
+
         val DEFAULT_REGIONS: List<String> = listOf("us", "jp", "cn")
         private const val MAX_API_BODY_BYTES = 4_000_000
         private const val MAX_WEB_BODY_BYTES = 8_000_000

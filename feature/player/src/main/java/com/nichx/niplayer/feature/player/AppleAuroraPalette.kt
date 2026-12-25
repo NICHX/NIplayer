@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import com.nichx.niplayer.datastore.AppleAuroraMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.LinkedHashMap
@@ -71,7 +72,8 @@ private fun paletteCachePut(key: String, palette: AppleArtworkPalette) {
  * 读取封面并提取角色化主题色板；同一封面路径只计算一次。
  *
  * @param fallbackSeed 无封面或计算完成前兜底色板的种子（通常取歌名 hash）
- * @param forceDark 是否强制使用深色极光（用户设置「极光保持深色」）
+ * @param auroraMode 极光档位（跟随封面 / 柔和 / 始终深色 / 关闭）
+ * @param forceDark 旧参数兼容：为 true 时等价于 [AppleAuroraMode.ALWAYS_DARK]
  */
 @Composable
 internal fun rememberAppleArtworkPalette(
@@ -79,7 +81,9 @@ internal fun rememberAppleArtworkPalette(
     fallbackSeed: Int = 0,
     fallbackTint: Color = Color(0xFF5B6CFF),
     forceDark: Boolean = false,
+    auroraMode: AppleAuroraMode = AppleAuroraMode.FOLLOW_COVER,
 ): AppleArtworkPalette {
+    val mode = if (forceDark) AppleAuroraMode.ALWAYS_DARK else auroraMode
     val fallbackHue = fallbackTint.hsl().get(0)
     val fallback = remember(fallbackSeed, fallbackTint) {
         AppleArtworkPalette.fallback(fallbackSeed, fallbackTint)
@@ -88,10 +92,19 @@ internal fun rememberAppleArtworkPalette(
     // 路径串会变化，从而触发重新取色；真正解码文件前再剥掉查询串。
     val versionedPath = coverPath?.takeIf { it.isNotBlank() }
     val decodePath = versionedPath?.stripCoverCacheBuster()?.takeIf { it.isNotBlank() }
-    val cacheKey = "$versionedPath|${fallbackHue.toInt()}|$forceDark"
-    // 不按路径重置：新版本解码完成前保留上一份真实色板，避免切歌/换封面时先闪一帧深色兜底
-    var palette by remember { mutableStateOf<AppleArtworkPalette?>(null) }
-    LaunchedEffect(versionedPath, fallbackSeed, fallbackHue, forceDark) {
+    val cacheKey = "$versionedPath|${fallbackHue.toInt()}|${mode.key}"
+    // 首帧就同步给出一个超小图快速色板：避免进入播放器的瞬间先用深色兜底，
+    // 导致浅色封面的下半屏在异步取色完成前「黑一下」。
+    val quickPalette = remember(versionedPath, fallbackHue, mode) {
+        paletteCacheGet(cacheKey) ?: decodePath?.let { path ->
+            runCatching { decodeQuickPalette(path, fallbackHue, mode) }.getOrNull()
+        }
+    }
+    // 切换曲目时用新封面的快速色板起步；异步完整取色完成后再无感替换为精细色板
+    var palette by remember(versionedPath, fallbackHue, mode) {
+        mutableStateOf(quickPalette)
+    }
+    LaunchedEffect(versionedPath, fallbackSeed, fallbackHue, mode) {
         if (decodePath == null) {
             palette = fallback
             return@LaunchedEffect
@@ -101,7 +114,7 @@ internal fun rememberAppleArtworkPalette(
             return@LaunchedEffect
         }
         val computed = withContext(Dispatchers.IO) {
-            runCatching { decodePalette(decodePath, fallbackHue, forceDark) }.getOrNull()
+            runCatching { decodePalette(decodePath, fallbackHue, mode) }.getOrNull()
         }
         if (computed != null) {
             paletteCachePut(cacheKey, computed)
@@ -111,10 +124,35 @@ internal fun rememberAppleArtworkPalette(
             palette = fallback
         }
     }
-    return if (versionedPath == null) fallback else (palette ?: paletteCacheGet(cacheKey) ?: fallback)
+    return if (versionedPath == null) {
+        fallback
+    } else {
+        palette ?: quickPalette ?: paletteCacheGet(cacheKey) ?: fallback
+    }
 }
 
-private fun decodePalette(path: String, fallbackHue: Float, forceDark: Boolean): AppleArtworkPalette? {
+/** 同步超小图快速取色（约 32px），仅用于首帧避免浅色封面先闪深色。 */
+private fun decodeQuickPalette(path: String, fallbackHue: Float, mode: AppleAuroraMode): AppleArtworkPalette? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= 32 && bounds.outHeight / (sample * 2) >= 32) {
+        sample *= 2
+    }
+    val decoded = BitmapFactory.decodeFile(
+        path,
+        BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        },
+    ) ?: return null
+    val result = runCatching { makePalette(decoded, path.hashCode(), fallbackHue, mode) }.getOrNull()
+    decoded.recycle()
+    return result
+}
+
+private fun decodePalette(path: String, fallbackHue: Float, mode: AppleAuroraMode): AppleArtworkPalette? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -129,7 +167,7 @@ private fun decodePalette(path: String, fallbackHue: Float, forceDark: Boolean):
             inPreferredConfig = Bitmap.Config.ARGB_8888
         },
     ) ?: return null
-    val result = runCatching { makePalette(decoded, path.hashCode(), fallbackHue, forceDark) }.getOrNull()
+    val result = runCatching { makePalette(decoded, path.hashCode(), fallbackHue, mode) }.getOrNull()
     decoded.recycle()
     return result
 }
@@ -139,7 +177,7 @@ private data class Cluster(
     val weight: Float,
 )
 
-private fun makePalette(bitmap: Bitmap, seed: Int, fallbackHue: Float, forceDark: Boolean): AppleArtworkPalette {
+private fun makePalette(bitmap: Bitmap, seed: Int, fallbackHue: Float, mode: AppleAuroraMode): AppleArtworkPalette {
     val samples = ArrayList<FloatArray>(1024)
     val width = bitmap.width
     val height = bitmap.height
@@ -163,7 +201,7 @@ private fun makePalette(bitmap: Bitmap, seed: Int, fallbackHue: Float, forceDark
     if (samples.isEmpty()) return buildNeutralPalette(0f, 0f, seed, fallbackHue)
     val clusters = kMeans(samples)
     if (clusters.isEmpty()) return buildNeutralPalette(0f, 0f, seed, fallbackHue)
-    return buildPalette(clusters, seed, fallbackHue, coverIsLight = analyzeCoverIsLight(samples), forceDark = forceDark)
+    return buildPalette(clusters, seed, fallbackHue, coverIsLight = analyzeCoverIsLight(samples), mode = mode)
 }
 
 /**
@@ -192,8 +230,10 @@ internal fun buildApplePaletteForColors(
     seed: Int = 0,
     fallbackHue: Float = 250f,
     forceDark: Boolean = false,
+    auroraMode: AppleAuroraMode = AppleAuroraMode.FOLLOW_COVER,
 ): AppleArtworkPalette {
-    if (colors.isEmpty()) return buildNeutralPalette(0f, 0f, seed, fallbackHue)
+    val mode = if (forceDark) AppleAuroraMode.ALWAYS_DARK else auroraMode
+    if (colors.isEmpty()) return applyAuroraMode(buildNeutralPalette(0f, 0f, seed, fallbackHue), mode)
     val samples = colors.map { color -> floatArrayOf(color.red, color.green, color.blue) }
     val weight = 1f / colors.size
     val clusters = colors.map { color -> Cluster(color, weight) }
@@ -202,7 +242,7 @@ internal fun buildApplePaletteForColors(
         seed = seed,
         fallbackHue = fallbackHue,
         coverIsLight = analyzeCoverIsLight(samples),
-        forceDark = forceDark,
+        mode = mode,
     )
 }
 
@@ -336,17 +376,20 @@ private fun buildPalette(
     seed: Int,
     fallbackHue: Float,
     coverIsLight: Boolean,
-    forceDark: Boolean,
+    mode: AppleAuroraMode,
 ): AppleArtworkPalette {
-    // 浅色封面且未被用户强制深色 → 浅底极光（粉彩色板 + 深色前景 ink）
-    val useLight = coverIsLight && !forceDark
+    // 浅色封面且不是「始终深色」→ 浅底极光（粉彩色板 + 深色前景 ink）
+    val useLight = coverIsLight && mode != AppleAuroraMode.ALWAYS_DARK
     val byWeight = clusters.sortedByDescending { it.weight }
     if (byWeight.isEmpty()) {
-        return if (useLight) {
-            buildLightNeutralPalette(0f, 0f, seed, fallbackHue)
-        } else {
-            buildNeutralPalette(0f, 0f, seed, fallbackHue)
-        }
+        return applyAuroraMode(
+            if (useLight) {
+                buildLightNeutralPalette(0f, 0f, seed, fallbackHue)
+            } else {
+                buildNeutralPalette(0f, 0f, seed, fallbackHue)
+            },
+            mode,
+        )
     }
     val colorful = clusters.filter { cluster ->
         val hsl = cluster.color.hsl()
@@ -355,11 +398,14 @@ private fun buildPalette(
     val colorfulWeight = colorful.sumOf { it.weight.toDouble() }.toFloat()
     if (colorful.isEmpty() || colorfulWeight < 0.06f) {
         val avg = byWeight.first().color.hsl()
-        return if (useLight) {
-            buildLightNeutralPalette(avg[0], avg[1], seed, fallbackHue)
-        } else {
-            buildNeutralPalette(avg[0], avg[1], seed, fallbackHue)
-        }
+        return applyAuroraMode(
+            if (useLight) {
+                buildLightNeutralPalette(avg[0], avg[1], seed, fallbackHue)
+            } else {
+                buildNeutralPalette(avg[0], avg[1], seed, fallbackHue)
+            },
+            mode,
+        )
     }
 
     // 主色从“有彩度且面积较大”的聚类里选：避免封面大面积为黑/白时整个极光变随机色
@@ -432,15 +478,18 @@ private fun buildPalette(
             shadow to 0.12f,
             accent to 0.08f,
         )
-        return AppleArtworkPalette(
-            dominant = dominant,
-            secondary = secondary,
-            accent = accent,
-            highlight = highlight,
-            shadow = shadow,
-            average = average,
-            seed = seed,
-            isLight = true,
+        return applyAuroraMode(
+            AppleArtworkPalette(
+                dominant = dominant,
+                secondary = secondary,
+                accent = accent,
+                highlight = highlight,
+                shadow = shadow,
+                average = average,
+                seed = seed,
+                isLight = true,
+            ),
+            mode,
         )
     }
 
@@ -471,14 +520,50 @@ private fun buildPalette(
         shadow to 0.12f,
         accent to 0.08f,
     )
-    return AppleArtworkPalette(
+    return applyAuroraMode(
+        AppleArtworkPalette(
+            dominant = dominant,
+            secondary = secondary,
+            accent = accent,
+            highlight = highlight,
+            shadow = shadow,
+            average = average,
+            seed = seed,
+        ),
+        mode,
+    )
+}
+
+/** 按档位收尾色板：柔和模式降低饱和度与对比度；其余档位原样返回。 */
+private fun applyAuroraMode(palette: AppleArtworkPalette, mode: AppleAuroraMode): AppleArtworkPalette =
+    if (mode == AppleAuroraMode.SOFT) softenPalette(palette) else palette
+
+/** 柔和模式：向平均色/灰阶靠拢，降低色板饱和度与明暗对比。 */
+internal fun softenPalette(palette: AppleArtworkPalette): AppleArtworkPalette {
+    val avg = palette.average
+    fun soften(color: Color): Color {
+        val hsl = color.hsl()
+        val desaturated = hslColor(hsl[0], (hsl[1] * 0.62f).coerceIn(0f, 1f), hsl[2])
+        return blend(desaturated to 0.78f, avg to 0.22f)
+    }
+    val dominant = soften(palette.dominant)
+    val secondary = soften(palette.secondary)
+    val accent = soften(palette.accent)
+    val highlight = soften(palette.highlight)
+    val shadow = soften(palette.shadow)
+    val average = blend(
+        dominant to 0.55f,
+        secondary to 0.25f,
+        shadow to 0.12f,
+        accent to 0.08f,
+    )
+    return palette.copy(
         dominant = dominant,
         secondary = secondary,
         accent = accent,
         highlight = highlight,
         shadow = shadow,
         average = average,
-        seed = seed,
     )
 }
 

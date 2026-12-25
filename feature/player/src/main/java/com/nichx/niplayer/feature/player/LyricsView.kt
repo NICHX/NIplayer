@@ -586,8 +586,14 @@ private fun LyricRowItem(
     val idleFontRatio = theme.idleFontRatio
     val letterSpacing = theme.letterSpacing
 
-    val highlightColor = if (theme.whiteText) whiteTextColor else accentColor
-    val normalColor = if (theme.whiteText) whiteTextColor else onSurface
+    // whiteText 主题（Apple）整体降低一点文字色深/不透明度
+    val effectiveWhite = if (theme.whiteText) {
+        whiteTextColor.copy(alpha = whiteTextColor.alpha * theme.textAlpha)
+    } else {
+        whiteTextColor
+    }
+    val highlightColor = if (theme.whiteText) effectiveWhite else accentColor
+    val normalColor = if (theme.whiteText) effectiveWhite else onSurface
 
     // 逐字铺色：当前句按「已唱到多少」的比例，把上层文字裁切出已唱的部分（见 perCharSung）。
     // 所有主题、所有歌词格式共用这一套 —— 有逐字时间戳的精确到词，普通 LRC 按行时长估算。
@@ -624,7 +630,7 @@ private fun LyricRowItem(
                 span = interludeBefore,
                 positionMs = positionMs,
                 lineHeight = lineHeight,
-                dotColor = if (theme.whiteText) whiteTextColor else Color.White,
+                dotColor = if (theme.whiteText) effectiveWhite else Color.White,
             )
         }
         Column(
@@ -688,12 +694,12 @@ private fun LyricRowItem(
         // 区分 —— 未唱 0.45、已唱 1.0（与原来按词上色的口径一致）；另两套用「正文色 → 强调色」。
         val highlightActive = perChar && isCurrent
         val unsungColor = if (theme.whiteText) {
-            whiteTextColor.copy(alpha = whiteTextColor.alpha * 0.45f)
+            effectiveWhite.copy(alpha = effectiveWhite.alpha * 0.45f)
         } else {
             normalColor.copy(alpha = alpha * LYRIC_SOFT_ALPHA)
         }
         val sungColor = if (theme.whiteText) {
-            whiteTextColor.copy(alpha = whiteTextColor.alpha * LYRIC_SUNG_ALPHA)
+            effectiveWhite.copy(alpha = effectiveWhite.alpha * LYRIC_SUNG_ALPHA)
         } else {
             highlightColor.copy(alpha = alpha * LYRIC_SUNG_ALPHA)
         }
@@ -704,7 +710,7 @@ private fun LyricRowItem(
             color = if (highlightActive) {
                 unsungColor
             } else if (theme.whiteText) {
-                whiteTextColor.copy(alpha = whiteTextColor.alpha * alpha)
+                effectiveWhite.copy(alpha = effectiveWhite.alpha * alpha)
             } else if (isCurrent) {
                 highlightColor.copy(alpha = alpha * LYRIC_SUNG_ALPHA)
             } else {
@@ -770,7 +776,7 @@ private fun LyricRowItem(
                     letterSpacing = letterSpacing,
                 ),
                 color = if (theme.whiteText) {
-                    whiteTextColor.copy(alpha = whiteTextColor.alpha * alpha * TRANSLATION_ALPHA_RATIO)
+                    effectiveWhite.copy(alpha = effectiveWhite.alpha * alpha * TRANSLATION_ALPHA_RATIO)
                 } else {
                     normalColor.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO * LYRIC_SOFT_ALPHA)
                 },

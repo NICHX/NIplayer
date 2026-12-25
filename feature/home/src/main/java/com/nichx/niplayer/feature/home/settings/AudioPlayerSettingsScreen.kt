@@ -27,9 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.nichx.niplayer.datastore.AppleAuroraMode
 import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.network.lyrics.LyricProvider
+import com.nichx.niplayer.player.kernel.audio.UsbBitPerfectState
+import com.nichx.niplayer.player.kernel.audio.UsbBitPerfectStatus
+import com.nichx.niplayer.player.kernel.audio.UsbBitPerfectWarning
 import com.nichx.niplayer.player.kernel.audio.queryUsbBitPerfectSupport
 import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.NiListItemDialog
@@ -43,8 +47,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nichx.niplayer.datastore.CoverLabelFontStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -59,11 +66,13 @@ import kotlinx.coroutines.withContext
  *
  * @param onBack 返回回调
  * @param onUsbBitPerfectChanged USB 独占开关变化后通知播放器应用（播放器实例在 :feature:player，本模块不依赖它）
+ * @param usbBitPerfectState 播放器实时 USB bit-perfect 状态流（为 null 时回退到静态能力查询）
  */
 @Composable
 fun AudioPlayerSettingsScreen(
     onBack: () -> Unit = {},
     onUsbBitPerfectChanged: () -> Unit = {},
+    usbBitPerfectState: StateFlow<UsbBitPerfectState>? = null,
 ) {
     var rememberAudioProgress by remember { mutableStateOf(PlayerSettings.rememberAudioProgress) }
     var minMinutes by remember { mutableStateOf(PlayerSettings.audioProgressMinDurationMinutes) }
@@ -72,21 +81,50 @@ fun AudioPlayerSettingsScreen(
     var lyricPerChar by remember { mutableStateOf(PlayerSettings.lyricPerCharEnabled) }
     var lyricAmllEffects by remember { mutableStateOf(PlayerSettings.lyricAmllEffectsEnabled) }
     var autoMotionCover by remember { mutableStateOf(PlayerSettings.autoMotionCoverEnabled) }
-    var appleAuroraAlwaysDark by remember { mutableStateOf(PlayerSettings.appleAuroraAlwaysDarkEnabled) }
+    var autoMotionCoverWifiOnly by remember { mutableStateOf(PlayerSettings.autoMotionCoverWifiOnly) }
+    var appleAuroraMode by remember { mutableStateOf(PlayerSettings.appleAuroraMode) }
+    var appleAuroraRhythm by remember { mutableStateOf(PlayerSettings.appleAuroraRhythmEnabled) }
     var audioCrossfade by remember { mutableStateOf(PlayerSettings.audioCrossfadeEnabled) }
     var usbBitPerfect by remember { mutableStateOf(PlayerSettings.usbBitPerfectEnabled) }
     var lyricProviders by remember {
         mutableStateOf(LyricProvider.entries.associateWith { PlayerSettings.isLyricProviderEnabled(it.name) })
     }
     var lyricTranslation by remember { mutableStateOf(PlayerSettings.lyricTranslationEnabled) }
+    var autoOnlineLyric by remember { mutableStateOf(PlayerSettings.autoOnlineLyricEnabled) }
+    var widgetTextSize by remember { mutableStateOf(PlayerSettings.lyricWidgetTextSizeSp) }
     var showThresholdDialog by remember { mutableStateOf(false) }
     var showAppearanceDialog by remember { mutableStateOf(false) }
+    var showAuroraModeDialog by remember { mutableStateOf(false) }
+    var showWidgetSizeDialog by remember { mutableStateOf(false) }
 
     // 生成封面的字体：应用不内置字体（CJK 手写体近 3MB），用户可自选一个字体文件，
     // 导入时会被复制到应用私有目录（见 CoverLabelFontStore）。
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val usbBitPerfectSupport = remember { queryUsbBitPerfectSupport(context) }
+    val fallbackUsbState = remember {
+        val support = queryUsbBitPerfectSupport(context)
+        when {
+            !PlayerSettings.usbBitPerfectEnabled ->
+                UsbBitPerfectState(status = UsbBitPerfectStatus.DISABLED)
+            !support.apiSupported ->
+                UsbBitPerfectState(status = UsbBitPerfectStatus.UNSUPPORTED_API)
+            support.usbDeviceName == null ->
+                UsbBitPerfectState(status = UsbBitPerfectStatus.NO_USB_DEVICE)
+            support.bitPerfectFormat == null ->
+                UsbBitPerfectState(
+                    status = UsbBitPerfectStatus.NO_BIT_PERFECT,
+                    deviceName = support.usbDeviceName,
+                )
+            else -> UsbBitPerfectState(
+                status = UsbBitPerfectStatus.ACTIVE,
+                deviceName = support.usbDeviceName,
+                mixerFormat = support.bitPerfectFormat,
+            )
+        }
+    }
+    val fallbackUsbFlow = remember { MutableStateFlow(fallbackUsbState) }
+    val usbStateFlow = usbBitPerfectState ?: fallbackUsbFlow
+    val usbState by usbStateFlow.collectAsStateWithLifecycle()
     var coverFontName by remember { mutableStateOf(PlayerSettings.coverLabelFontName) }
     var coverFontRejected by remember { mutableStateOf(false) }
     val pickCoverFont = rememberLauncherForActivityResult(
@@ -163,7 +201,7 @@ fun AudioPlayerSettingsScreen(
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SettingSwitchRow(
                     label = stringResource(R.string.player_usb_bit_perfect),
-                    description = usbBitPerfectDescription(usbBitPerfectSupport.apiSupported, usbBitPerfectSupport.usbDeviceName, usbBitPerfectSupport.bitPerfectFormat),
+                    description = usbBitPerfectDescription(usbState),
                     checked = usbBitPerfect,
                     onCheckedChange = {
                         usbBitPerfect = it
@@ -225,12 +263,29 @@ fun AudioPlayerSettingsScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SettingSwitchRow(
-                    label = stringResource(R.string.player_apple_aurora_always_dark),
-                    description = stringResource(R.string.player_apple_aurora_always_dark_desc),
-                    checked = appleAuroraAlwaysDark,
+                    label = stringResource(R.string.player_auto_motion_cover_wifi_only),
+                    description = stringResource(R.string.player_auto_motion_cover_wifi_only_desc),
+                    checked = autoMotionCoverWifiOnly,
                     onCheckedChange = {
-                        appleAuroraAlwaysDark = it
-                        PlayerSettings.appleAuroraAlwaysDarkEnabled = it
+                        autoMotionCoverWifiOnly = it
+                        PlayerSettings.autoMotionCoverWifiOnly = it
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingClickRow(
+                    label = stringResource(R.string.player_apple_aurora_mode),
+                    value = auroraModeLabel(appleAuroraMode),
+                    description = auroraModeDescription(appleAuroraMode),
+                    onClick = { showAuroraModeDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_apple_aurora_rhythm),
+                    description = stringResource(R.string.player_apple_aurora_rhythm_desc),
+                    checked = appleAuroraRhythm,
+                    onCheckedChange = {
+                        appleAuroraRhythm = it
+                        PlayerSettings.appleAuroraRhythmEnabled = it
                     },
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -259,6 +314,19 @@ fun AudioPlayerSettingsScreen(
                 icon = Icons.Filled.Search,
                 iconBg = Color(0xFF3949AB),
             ) {
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_auto_online_lyric),
+                    description = stringResource(R.string.player_auto_online_lyric_desc),
+                    checked = autoOnlineLyric,
+                    onCheckedChange = {
+                        autoOnlineLyric = it
+                        PlayerSettings.autoOnlineLyricEnabled = it
+                    },
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 56.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
                 LyricProvider.entries.forEachIndexed { index, provider ->
                     if (index > 0) {
                         HorizontalDivider(
@@ -276,6 +344,16 @@ fun AudioPlayerSettingsScreen(
                         },
                     )
                 }
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 56.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                SettingClickRow(
+                    label = stringResource(R.string.player_lyric_widget_text_size),
+                    value = stringResource(R.string.player_lyric_widget_text_size_value, widgetTextSize),
+                    description = stringResource(R.string.player_lyric_widget_text_size_desc),
+                    onClick = { showWidgetSizeDialog = true },
+                )
             }
             Spacer(Modifier.height(padding.calculateBottomPadding()))
         }
@@ -313,6 +391,42 @@ fun AudioPlayerSettingsScreen(
         )
     }
 
+    if (showAuroraModeDialog) {
+        NiListItemDialog(
+            title = stringResource(R.string.player_apple_aurora_mode),
+            onDismiss = { showAuroraModeDialog = false },
+            items = AppleAuroraMode.entries.map { option ->
+                NiDialogItem(
+                    label = auroraModeLabel(option),
+                    isSelected = appleAuroraMode == option,
+                    onClick = {
+                        appleAuroraMode = option
+                        PlayerSettings.appleAuroraMode = option
+                        showAuroraModeDialog = false
+                    },
+                )
+            },
+        )
+    }
+
+    if (showWidgetSizeDialog) {
+        NiListItemDialog(
+            title = stringResource(R.string.player_lyric_widget_text_size),
+            onDismiss = { showWidgetSizeDialog = false },
+            items = PlayerSettings.LYRIC_WIDGET_TEXT_SIZE_OPTIONS.map { size ->
+                NiDialogItem(
+                    label = stringResource(R.string.player_lyric_widget_text_size_value, size),
+                    isSelected = widgetTextSize == size,
+                    onClick = {
+                        widgetTextSize = size
+                        PlayerSettings.lyricWidgetTextSizeSp = size
+                        showWidgetSizeDialog = false
+                    },
+                )
+            },
+        )
+    }
+
     if (showThresholdDialog) {
         NiListItemDialog(
             title = stringResource(R.string.player_audio_progress_threshold_title),
@@ -334,16 +448,50 @@ fun AudioPlayerSettingsScreen(
 }
 
 @Composable
-private fun usbBitPerfectDescription(
-    apiSupported: Boolean,
-    deviceName: String?,
-    format: String?,
-): String = when {
-    !apiSupported -> stringResource(R.string.player_usb_bit_perfect_unsupported_android)
-    deviceName == null -> stringResource(R.string.player_usb_bit_perfect_no_device)
-    format == null -> stringResource(R.string.player_usb_bit_perfect_unsupported_device, deviceName)
-    else -> stringResource(R.string.player_usb_bit_perfect_active_desc, deviceName, format)
+private fun usbBitPerfectDescription(state: UsbBitPerfectState): String {
+    val base = when (state.status) {
+        UsbBitPerfectStatus.DISABLED -> stringResource(R.string.player_usb_bit_perfect_disabled_desc)
+        UsbBitPerfectStatus.UNSUPPORTED_API -> stringResource(R.string.player_usb_bit_perfect_unsupported_android)
+        UsbBitPerfectStatus.NO_USB_DEVICE -> stringResource(R.string.player_usb_bit_perfect_no_device)
+        UsbBitPerfectStatus.NO_BIT_PERFECT -> stringResource(
+            R.string.player_usb_bit_perfect_unsupported_device,
+            state.deviceName ?: "USB Audio",
+        )
+        UsbBitPerfectStatus.FAILED -> stringResource(
+            R.string.player_usb_bit_perfect_failed_desc,
+            state.deviceName ?: "USB Audio",
+        )
+        UsbBitPerfectStatus.ACTIVE -> stringResource(
+            R.string.player_usb_bit_perfect_active_desc,
+            state.deviceName ?: "USB Audio",
+            state.mixerFormat ?: "—",
+        )
+    }
+    if (state.status != UsbBitPerfectStatus.ACTIVE) return base
+    return buildList {
+        add(base)
+        state.sourceFormat?.let {
+            add(stringResource(R.string.player_usb_bit_perfect_source_desc, it))
+        }
+        when (state.formatMatched) {
+            true -> add(stringResource(R.string.player_usb_bit_perfect_format_matched))
+            false -> add(stringResource(R.string.player_usb_bit_perfect_format_mismatch))
+            null -> Unit
+        }
+        state.warnings.forEach { add(usbBitPerfectWarningLabel(it)) }
+    }.joinToString("\n")
 }
+
+@Composable
+private fun usbBitPerfectWarningLabel(warning: UsbBitPerfectWarning): String = stringResource(
+    when (warning) {
+        UsbBitPerfectWarning.SAMPLE_RATE_MISMATCH -> R.string.player_usb_bit_perfect_warn_sample_rate
+        UsbBitPerfectWarning.BIT_DEPTH_MISMATCH -> R.string.player_usb_bit_perfect_warn_bit_depth
+        UsbBitPerfectWarning.SOURCE_BIT_DEPTH_UNKNOWN -> R.string.player_usb_bit_perfect_warn_unknown_depth
+        UsbBitPerfectWarning.DSD_NOT_BIT_PERFECT -> R.string.player_usb_bit_perfect_warn_dsd
+        UsbBitPerfectWarning.MQA_NOT_SUPPORTED -> R.string.player_usb_bit_perfect_warn_mqa
+    },
+)
 
 @Composable
 private fun lyricProviderLabel(provider: LyricProvider): String = stringResource(
@@ -353,6 +501,28 @@ private fun lyricProviderLabel(provider: LyricProvider): String = stringResource
         LyricProvider.QQ_MUSIC -> R.string.settings_lyric_provider_qq
         LyricProvider.KUGOU -> R.string.settings_lyric_provider_kugou
         LyricProvider.KUWO -> R.string.settings_lyric_provider_kuwo
+    },
+)
+
+/** Apple 极光档位名称。 */
+@Composable
+private fun auroraModeLabel(mode: AppleAuroraMode): String = stringResource(
+    when (mode) {
+        AppleAuroraMode.FOLLOW_COVER -> R.string.player_apple_aurora_mode_follow
+        AppleAuroraMode.SOFT -> R.string.player_apple_aurora_mode_soft
+        AppleAuroraMode.ALWAYS_DARK -> R.string.player_apple_aurora_mode_always_dark
+        AppleAuroraMode.OFF -> R.string.player_apple_aurora_mode_off
+    },
+)
+
+/** Apple 极光档位说明。 */
+@Composable
+private fun auroraModeDescription(mode: AppleAuroraMode): String = stringResource(
+    when (mode) {
+        AppleAuroraMode.FOLLOW_COVER -> R.string.player_apple_aurora_mode_follow_desc
+        AppleAuroraMode.SOFT -> R.string.player_apple_aurora_mode_soft_desc
+        AppleAuroraMode.ALWAYS_DARK -> R.string.player_apple_aurora_mode_always_dark_desc
+        AppleAuroraMode.OFF -> R.string.player_apple_aurora_mode_off_desc
     },
 )
 

@@ -182,7 +182,7 @@ fun AudioPlayerScreen(
             coverPath = coverPath as? String,
             fallbackSeed = title.hashCode(),
             fallbackTint = MaterialTheme.colorScheme.primary,
-            forceDark = PlayerSettings.appleAuroraAlwaysDarkEnabled,
+            auroraMode = PlayerSettings.appleAuroraMode,
         )
     } else {
         null

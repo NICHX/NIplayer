@@ -6,6 +6,7 @@ import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,16 +86,18 @@ internal fun MotionCoverVideo(
     val context = LocalContext.current
     var failed by remember(url) { mutableStateOf(false) }
     if (failed) return
-    val player = remember(url) {
-        createMotionCoverPlayer(context).apply {
-            setMediaItem(MediaItem.fromUri(url))
-            repeatMode = Player.REPEAT_MODE_ALL
-            volume = 0f
-            playWhenReady = true
-            prepare()
-        }
+    // 复用同一 ExoPlayer：预览切换候选时只换 MediaItem，不重复创建/释放播放器
+    val player = remember { createMotionCoverPlayer(context) }
+    LaunchedEffect(url) {
+        runCatching {
+            player.setMediaItem(MediaItem.fromUri(url))
+            player.repeatMode = Player.REPEAT_MODE_ALL
+            player.volume = 0f
+            player.playWhenReady = true
+            player.prepare()
+        }.onFailure { failed = true }
     }
-    DisposableEffect(url) {
+    DisposableEffect(Unit) {
         onDispose { runCatching { player.release() } }
     }
     val lifecycleOwner = LocalLifecycleOwner.current

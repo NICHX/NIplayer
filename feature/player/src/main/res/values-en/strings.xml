@@ -321,6 +321,9 @@
     <string name="player_cover_tab_static">Static</string>
     <string name="player_cover_tab_motion">Motion</string>
     <string name="player_cover_motion_badge">Motion</string>
+    <string name="player_cover_preview">Preview motion cover</string>
+    <string name="player_cover_preview_title">Motion cover preview</string>
+    <string name="player_cover_preview_apply">Apply</string>
     <string name="player_cover_motion_hint">Enter a song title or artist to search Apple Music animated artwork</string>
     <string name="player_cover_motion_empty">No animated artwork found</string>
     <string name="player_cover_motion_failed">Failed to search animated artwork</string>

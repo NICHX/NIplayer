@@ -38,15 +38,21 @@ import com.nichx.niplayer.player.kernel.NxMediaSource
 import com.nichx.niplayer.player.kernel.PlaylistItem
 import com.nichx.niplayer.player.kernel.audio.AudioEffectConfig
 import com.nichx.niplayer.player.kernel.audio.AudioEffectConfigProvider
+import com.nichx.niplayer.player.kernel.audio.AudioRhythmBus
 import com.nichx.niplayer.player.kernel.audio.SoftwareAudioEffectsProvider
+import com.nichx.niplayer.player.kernel.audio.UsbBitPerfectState
+import com.nichx.niplayer.player.kernel.audio.UsbSourceFormat
 import com.nichx.niplayer.storage.Storage
 import com.nichx.niplayer.storage.StorageFactory
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import com.nichx.niplayer.thumbnail.ThumbnailManager
+import com.nichx.niplayer.feature.player.audioformat.LosslessAudioExtractorsFactory
 import com.nichx.niplayer.network.apple.AppleMotionCandidate
 import com.nichx.niplayer.network.apple.AppleMusicCatalog
+import com.nichx.niplayer.network.lyrics.LyricProvider
 import com.nichx.niplayer.network.lyrics.LyricsSearchService
+import com.nichx.niplayer.network.lyrics.OnlineLyricsRepository
 import com.nichx.niplayer.network.lyrics.hasWordTimingLyrics
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
@@ -138,6 +144,7 @@ class AudioPlaybackManager @Inject constructor(
     private val thumbnailManager: ThumbnailManager,
     private val audioEffectConfigProvider: AudioEffectConfigProvider,
     private val lyricsSearchService: LyricsSearchService,
+    private val onlineLyricsRepository: OnlineLyricsRepository,
     private val appleMusicCatalog: AppleMusicCatalog,
     private val okHttpClient: OkHttpClient,
 ) {
@@ -148,7 +155,10 @@ class AudioPlaybackManager @Inject constructor(
 
     /** USB 独占 / bit-perfect 控制器：监听 USB 插拔并按设置请求系统 bit-perfect 混音属性。 */
     private val usbBitPerfectController = UsbBitPerfectController(context)
-    val usbBitPerfectStatus: StateFlow<UsbBitPerfectStatus> = usbBitPerfectController.status
+    val usbBitPerfectStatus: StateFlow<UsbBitPerfectState> = usbBitPerfectController.state
+
+    /** 当前曲目文件名（用于推断 DSD/MQA 等源格式特征）。 */
+    private var currentUsbFileName: String? = null
 
     /** bit-perfect 开启时旁路软件音效链（均衡器/平衡/单声道），避免处理破坏原始采样。 */
     @Volatile
@@ -364,6 +374,9 @@ class AudioPlaybackManager @Inject constructor(
                             onlineSelected = onlineSelected,
                             probed = word == null && lrc == null,
                         )
+                        if (word == null && lrc == null && fallbackEmbedded == null && online == null) {
+                            maybeAutoMatchOnlineLyric(history, generation)
+                        }
                     } finally {
                         // 取消后普通 suspend 调用会立刻抛 CancellationException，清理必须在 NonCancellable 中执行
                         withContext(NonCancellable) { storage.close() }
@@ -386,6 +399,9 @@ class AudioPlaybackManager @Inject constructor(
                         onlineSelected = onlineSelected,
                         probed = word == null && lrc == null,
                     )
+                    if (word == null && lrc == null && fallbackEmbedded == null && online == null) {
+                        maybeAutoMatchOnlineLyric(history, generation)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -426,6 +442,74 @@ class AudioPlaybackManager @Inject constructor(
         // 上次退出时正在使用在线歌词 → 加载后仍优先选中 ONLINE；否则走默认优先级
         _selectedLyricSource.value = if (onlineSelected && online != null) LyricSource.ONLINE else null
         refreshAvailableSources()
+    }
+
+    /** 自动在线歌词匹配尝试记录（本会话内每曲最多一次，上限 200 条避免无限增长）。 */
+    private val autoOnlineLyricAttemptedKeys = LinkedHashSet<String>()
+
+    @Volatile
+    private var autoOnlineLyricJob: Job? = null
+
+    /**
+     * 无本地歌词（边车 / 内嵌 / 已缓存）时，按用户启用的来源自动在线匹配一次并缓存。
+     *
+     * 结果仅在仍为当前曲目且用户未关闭开关时应用，不弹窗打扰；关闭设置后完全不发起请求。
+     */
+    private fun maybeAutoMatchOnlineLyric(history: HistoryDescriptor, generation: Int) {
+        if (!PlayerSettings.autoOnlineLyricEnabled) return
+        if (_lyricBundle.value.online != null) return
+        val providers = LyricProvider.entries.filter { PlayerSettings.isLyricProviderEnabled(it.name) }
+        if (providers.isEmpty()) return
+        val key = history.uniqueKey
+        synchronized(autoOnlineLyricAttemptedKeys) {
+            if (key in autoOnlineLyricAttemptedKeys) return
+            autoOnlineLyricAttemptedKeys.add(key)
+            while (autoOnlineLyricAttemptedKeys.size > MAX_AUTO_LYRIC_ATTEMPTED_KEYS) {
+                autoOnlineLyricAttemptedKeys.remove(autoOnlineLyricAttemptedKeys.first())
+            }
+        }
+        val query = buildLyricSearchQuery(
+            title = _currentTitle.value,
+            path = history.storagePath,
+            durationMs = _durationMs.value,
+        )
+        if (query.keyword.isBlank()) return
+        autoOnlineLyricJob?.cancel()
+        autoOnlineLyricJob = scope.launch {
+            val outcome = try {
+                onlineLyricsRepository.search(
+                    keyword = query.keyword,
+                    durationMs = query.durationMs,
+                    enabledProviders = providers.toSet(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            val best = outcome.candidates.firstOrNull { !it.instrumental && it.lyrics.isNotBlank() }
+                ?: return@launch
+            val merged = LyricTextMerger.merge(best.lyrics, best.translation)
+            val saved = withContext(Dispatchers.IO) {
+                OnlineLyricStore.write(
+                    context = context,
+                    uniqueKey = key,
+                    data = SavedOnlineLyric(
+                        lyrics = merged,
+                        provider = best.provider.name,
+                        title = best.title,
+                        artist = best.artist,
+                        selected = true,
+                    ),
+                )
+            }
+            if (!saved) return@launch
+            if (!PlayerSettings.autoOnlineLyricEnabled) return@launch
+            if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return@launch
+            _lyricBundle.value = _lyricBundle.value.copy(online = merged)
+            _selectedLyricSource.value = LyricSource.ONLINE
+            refreshAvailableSources()
+        }
     }
 
     /** 依据 [LyricBundle] 与 [embeddedProbed] 重算可选来源，并在当前选择失效时回落到默认来源。 */
@@ -694,8 +778,8 @@ class AudioPlaybackManager @Inject constructor(
         }
     }
 
-    /** 本会话内已自动尝试过动态封面的曲目，避免同一首歌反复请求。 */
-    private val motionAutoAttemptedKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** 自动动态封面尝试闸门：单曲一次、失败指数退避、尝试集合上限（纯逻辑见 [MotionCoverAttemptGate]）。 */
+    private val motionAutoAttemptGate = MotionCoverAttemptGate()
 
     /** 自动动态封面检索任务：切歌 / 手动操作时作废，避免旧结果落到新曲目上。 */
     @Volatile
@@ -733,7 +817,10 @@ class AudioPlaybackManager @Inject constructor(
         if (_motionCoverUrl.value != null || AppleMotionCoverStore.read(context, key) != null) return
         if (OnlineCoverStore.isDismissed(context, key)) return
         if (OnlineCoverStore.userSelectedPath(context, key) != null) return
-        if (!motionAutoAttemptedKeys.add(key)) return
+        // 仅 Wi-Fi 自动匹配：计费网络下跳过（不消耗尝试次数，回到 Wi-Fi 后可重试）
+        if (PlayerSettings.autoMotionCoverWifiOnly && !isUnmeteredNetwork()) return
+        if (!motionAutoAttemptGate.canAttempt(key, System.currentTimeMillis())) return
+        motionAutoAttemptGate.markAttempted(key)
         val identity = motionSearchIdentity(title = _currentTitle.value, path = history.storagePath)
         val keyword = listOf(identity.title, identity.artist)
             .filter { it.isNotBlank() }
@@ -749,11 +836,16 @@ class AudioPlaybackManager @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // 网络异常允许下次播放重试
-                motionAutoAttemptedKeys.remove(key)
+                // 网络异常：记录退避并允许该曲目下次播放重试
+                motionAutoAttemptGate.onFailure(System.currentTimeMillis())
+                motionAutoAttemptGate.forget(key)
                 return@launch
             }
-            if (candidates.isEmpty()) return@launch
+            if (candidates.isEmpty()) {
+                motionAutoAttemptGate.onFailure(System.currentTimeMillis())
+                return@launch
+            }
+            motionAutoAttemptGate.onSuccess()
             val best = pickAutoMotionCandidate(candidates, identity.title, identity.artist)
                 ?: identity.alternateTitle?.let { altTitle ->
                     pickAutoMotionCandidate(
@@ -768,6 +860,14 @@ class AudioPlaybackManager @Inject constructor(
             applyAppleMotionCoverSuspend(best, notify = false)
         }
     }
+
+    /** 当前网络是否为非计费网络（Wi-Fi / 以太网）；用于「仅 Wi-Fi 自动匹配」策略。 */
+    private fun isUnmeteredNetwork(): Boolean = runCatching {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val network = cm.activeNetwork ?: return false
+        val capabilities = cm.getNetworkCapabilities(network) ?: return false
+        capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }.getOrDefault(true)
 
     /**
      * 单独匹配封面：下载用户选中的封面候选、缓存到应用目录并立即应用到当前曲目。
@@ -1119,6 +1219,7 @@ class AudioPlaybackManager @Inject constructor(
                     if (dur > 0 && dur != C.TIME_UNSET) {
                         _durationMs.value = dur
                     }
+                    updateUsbSourceFormat(player)
                 }
                 Player.STATE_ENDED -> {
                     // 曲目播放完毕先保存最终进度（_currentPositionMs 为最后一次轮询的实际位置，
@@ -1150,7 +1251,12 @@ class AudioPlaybackManager @Inject constructor(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
             // 成功恢复播放：重置自动重试计数，供下次网络故障再次使用
-            if (isPlaying) autoRetryCount = 0
+            if (isPlaying) {
+                autoRetryCount = 0
+                if (exoPlayer?.playbackState == Player.STATE_READY) {
+                    usbBitPerfectController.refresh()
+                }
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -1232,6 +1338,7 @@ class AudioPlaybackManager @Inject constructor(
                     config = {
                         if (usbBitPerfectBypassEffects) AudioEffectConfig.DEFAULT else audioEffectConfig
                     },
+                    rhythmEnabled = { PlayerSettings.appleAuroraRhythmEnabled },
                 ),
             )
             .build()
@@ -1300,6 +1407,26 @@ class AudioPlaybackManager @Inject constructor(
         return player
     }
 
+    /** 读取播放器解析出的音频格式，更新 USB bit-perfect 源格式比对信息。 */
+    private fun updateUsbSourceFormat(player: ExoPlayer) {
+        val format = runCatching { player.audioFormat }.getOrNull()
+        val bitDepth = when (format?.pcmEncoding) {
+            C.ENCODING_PCM_8BIT -> 8
+            C.ENCODING_PCM_16BIT -> 16
+            C.ENCODING_PCM_24BIT -> 24
+            C.ENCODING_PCM_32BIT -> 32
+            C.ENCODING_PCM_FLOAT -> 32
+            else -> null
+        }
+        val source = UsbSourceFormat.forFile(
+            fileName = currentUsbFileName,
+            sampleRateHz = format?.sampleRate?.takeIf { it > 0 },
+            bitDepth = bitDepth,
+            channels = format?.channelCount?.takeIf { it > 0 },
+        )
+        usbBitPerfectController.updateSourceFormat(source)
+    }
+
     fun getPlayer(): ExoPlayer? = exoPlayer
 
     fun play(
@@ -1352,6 +1479,7 @@ class AudioPlaybackManager @Inject constructor(
             .setMediaMetadata(metadata)
             .build()
 
+        val customAudioExtractors = LosslessAudioExtractorsFactory()
         val mediaSource = when (source) {
             is NxMediaSource.Http -> {
                 val dataSourceFactory = DefaultHttpDataSource.Factory()
@@ -1360,22 +1488,24 @@ class AudioPlaybackManager @Inject constructor(
                 source.headers.forEach { (key, value) ->
                     dataSourceFactory.setDefaultRequestProperties(mapOf(key to value))
                 }
-                ProgressiveMediaSource.Factory(dataSourceFactory)
+                ProgressiveMediaSource.Factory(dataSourceFactory, customAudioExtractors)
                     .createMediaSource(mediaItem)
             }
             is NxMediaSource.Local -> {
                 val dataSourceFactory = DefaultDataSource.Factory(context)
-                ProgressiveMediaSource.Factory(dataSourceFactory)
+                ProgressiveMediaSource.Factory(dataSourceFactory, customAudioExtractors)
                     .createMediaSource(mediaItem)
             }
             is NxMediaSource.DataSource -> {
-                ProgressiveMediaSource.Factory(source.factory)
+                ProgressiveMediaSource.Factory(source.factory, customAudioExtractors)
                     .createMediaSource(mediaItem)
             }
         }
 
         _isLocalSource.value = source is NxMediaSource.Local
 
+        val fileName = title.takeIf { it.contains('.') } ?: source.uri.lastPathSegment ?: title
+        currentUsbFileName = fileName
         closeStorageAsync()
         currentStorage = (source as? NxMediaSource.DataSource)?.storage
 
@@ -1386,6 +1516,8 @@ class AudioPlaybackManager @Inject constructor(
         // 切歌过渡混音：新曲音量从 0 淡入（关闭开关则直接满音量）
         startFadeInOnPlay()
 
+        usbBitPerfectController.updateSourceFormat(UsbSourceFormat.forFile(fileName))
+        usbBitPerfectController.refresh()
         startService()
     }
 
@@ -1405,7 +1537,12 @@ class AudioPlaybackManager @Inject constructor(
 
     fun togglePlayPause() {
         val player = exoPlayer ?: return
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            player.play()
+            usbBitPerfectController.refresh()
+        }
     }
 
     /** 音量淡入/淡出任务（切歌过渡混音用）；切歌频繁时旧任务必须作废。 */
@@ -2096,11 +2233,13 @@ class AudioPlaybackManager @Inject constructor(
     }
 
     fun pausePlayback() {
+        AudioRhythmBus.reset()
         exoPlayer?.pause()
         refreshLyricWidget(_positionMs.value, force = true)
     }
 
     fun stopPlayback() {
+        AudioRhythmBus.reset()
         volumeFadeJob?.cancel()
         volumeFadeJob = null
         exoPlayer?.volume = 1f
@@ -2120,6 +2259,8 @@ class AudioPlaybackManager @Inject constructor(
         _currentIndex.value = -1
         refreshUpcomingIndices()
         currentHistory = null
+        currentUsbFileName = null
+        usbBitPerfectController.updateSourceFormat(null)
         applyLoadedLyrics(null, null, null, null, onlineSelected = false, probed = true)
         refreshLyricWidget(0L, force = true)
         _playbackError.value = null
@@ -2132,10 +2273,12 @@ class AudioPlaybackManager @Inject constructor(
     }
 
     fun release() {
+        AudioRhythmBus.reset()
         volumeFadeJob?.cancel()
         volumeFadeJob = null
         stopService()
         closeStorageAsync()
+        usbBitPerfectController.release()
         exoPlayer?.removeListener(playerListener)
         exoPlayer?.release()
         exoPlayer = null
@@ -2229,6 +2372,9 @@ class AudioPlaybackManager @Inject constructor(
 
     companion object {
         private const val TAG = "AudioPlaybackManager"
+
+        /** 自动在线歌词每会话尝试记录上限。 */
+        private const val MAX_AUTO_LYRIC_ATTEMPTED_KEYS = 200
 
         /** 在线封面图片大小上限（5 MB）。 */
         private const val MAX_ONLINE_COVER_BYTES = 5 * 1024 * 1024

@@ -86,6 +86,7 @@ import com.nichx.niplayer.common.request.ScreenRequestStore
 import com.nichx.niplayer.common.request.put
 import com.nichx.niplayer.feature.player.AudioPlaybackManager
 import com.nichx.niplayer.feature.player.MusicBar
+import com.nichx.niplayer.feature.player.LyricWidgetProvider
 import com.nichx.niplayer.feature.player.PlayerActivity
 import com.nichx.niplayer.navigation.NiNavHost
 import com.nichx.niplayer.navigation.Routes
@@ -113,6 +114,9 @@ class MainActivity : ComponentActivity() {
      */
     private var pendingExternalMedia by mutableStateOf<ExternalMediaRequest?>(null)
 
+    /** 桌面歌词小组件点击后请求打开音频播放页。 */
+    private var pendingOpenAudioPlayer by mutableStateOf(false)
+
     /**
      * 启动权限请求器（Activity Result API）。
      *
@@ -138,7 +142,12 @@ class MainActivity : ComponentActivity() {
         StartupTrace.mark("activity.onCreate")
         // 被其他软件调用（冷启动）：解析外部 Intent，待 UI 就绪后路由到播放器。
         // 仅在首次创建时处理，避免配置变更重建时重复触发播放。
-        if (savedInstanceState == null) handleExternalIntent(intent)
+        if (savedInstanceState == null) {
+            handleExternalIntent(intent)
+            if (intent?.getBooleanExtra(LyricWidgetProvider.EXTRA_OPEN_AUDIO_PLAYER, false) == true) {
+                pendingOpenAudioPlayer = true
+            }
+        }
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -321,6 +330,13 @@ class MainActivity : ComponentActivity() {
                     )
                     navigateToPlayer(media.isAudio)
                 }
+                LaunchedEffect(pendingOpenAudioPlayer) {
+                    if (!pendingOpenAudioPlayer) return@LaunchedEffect
+                    pendingOpenAudioPlayer = false
+                    if (navController.currentBackStackEntry?.destination?.route != Routes.Player.AUDIO_PLAYER) {
+                        navController.navigate(Routes.Player.AUDIO_PLAYER)
+                    }
+                }
                 // A2 修复：外部页（搜索/快速访问）请求在媒体库 tab 打开文件浏览的待办状态，
                 // 已下沉到 :feature:home 的 HomeNavGraphState（跨路由存活）
                 val homeNavState = rememberHomeNavGraphState()
@@ -390,6 +406,7 @@ class MainActivity : ComponentActivity() {
                             onApplyEqualizerToPlayer = { audioPlaybackManager.applyEqualizerSettings() },
                             onApplyEqualizerLive = { audioPlaybackManager.applyEqualizerLive() },
                             onApplyUsbBitPerfectSettings = { audioPlaybackManager.applyUsbBitPerfectSettings() },
+                            usbBitPerfectState = audioPlaybackManager.usbBitPerfectStatus,
                         )
                         playerNavGraph(
                             navController = navController,
@@ -437,6 +454,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleExternalIntent(intent)
+        if (intent.getBooleanExtra(LyricWidgetProvider.EXTRA_OPEN_AUDIO_PLAYER, false)) {
+            pendingOpenAudioPlayer = true
+        }
     }
 
     /**

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -15,8 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +55,7 @@ import com.nichx.niplayer.network.lyrics.CoverCandidate
 import com.nichx.niplayer.network.lyrics.CoverProvider
 
 private const val COVER_SEARCH_OVERLAY_ID = "player_cover_search"
+private const val COVER_PREVIEW_OVERLAY_ID = "player_cover_preview"
 
 /**
  * 单独匹配封面面板：按歌名/歌手搜索封面候选（网易云 / QQ / Apple Music / Apple 动态封面）。
@@ -96,10 +105,39 @@ private fun CoverSearchSheetContent(
 
     var title by remember(viewModel.initialTitle) { mutableStateOf(viewModel.initialTitle) }
     var artist by remember(viewModel.initialArtist) { mutableStateOf(viewModel.initialArtist) }
+    var previewMotion by remember { mutableStateOf<AppleMotionCandidate?>(null) }
 
     DisposableEffect(Unit) {
         viewModel.startObservingTrack()
-        onDispose { viewModel.stopObservingTrack() }
+        onDispose {
+            viewModel.stopObservingTrack()
+            NiGlassOverlay.dismiss(COVER_PREVIEW_OVERLAY_ID)
+        }
+    }
+    LaunchedEffect(previewMotion) {
+        val candidate = previewMotion
+        if (candidate == null) {
+            NiGlassOverlay.dismiss(COVER_PREVIEW_OVERLAY_ID)
+            return@LaunchedEffect
+        }
+        NiGlassOverlay.show(
+            NiGlassOverlayRequest(
+                id = COVER_PREVIEW_OVERLAY_ID,
+                kind = NiGlassOverlayKind.Dialog,
+                forceDarkSurface = forceDarkSurface,
+                onDismiss = { previewMotion = null },
+            ) {
+                MotionCoverPreviewDialogContent(
+                    candidate = candidate,
+                    forceDarkSurface = forceDarkSurface,
+                    onDismiss = { previewMotion = null },
+                    onApply = {
+                        previewMotion = null
+                        viewModel.applyMotion(candidate)
+                    },
+                )
+            },
+        )
     }
     LaunchedEffect(events) {
         if (events == CoverSearchEvent.Applied) {
@@ -263,6 +301,7 @@ private fun CoverSearchSheetContent(
                         candidate = candidate,
                         palette = palette,
                         onClick = { viewModel.applyMotion(candidate) },
+                        onPreview = { previewMotion = candidate },
                     )
                 }
                 if (uiState.motionCandidates.isEmpty() && !uiState.isSearchingMotion &&
@@ -344,6 +383,7 @@ private fun MotionCoverCandidateRow(
     candidate: AppleMotionCandidate,
     palette: NiAdaptiveContentColors,
     onClick: () -> Unit,
+    onPreview: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -386,6 +426,15 @@ private fun MotionCoverCandidateRow(
             }
         }
         Spacer(Modifier.size(8.dp))
+        IconButton(onClick = onPreview, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = Icons.Filled.PlayCircleOutline,
+                contentDescription = stringResource(R.string.player_cover_preview),
+                tint = palette.textPrimary,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Spacer(Modifier.size(2.dp))
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -399,6 +448,88 @@ private fun MotionCoverCandidateRow(
                 text = stringResource(R.string.player_lyric_provider_apple),
                 palette = palette,
             )
+        }
+    }
+}
+
+/** 动态封面预览弹窗内容：静音循环 HLS 预览 + 应用/取消。 */
+@Composable
+private fun MotionCoverPreviewDialogContent(
+    candidate: AppleMotionCandidate,
+    forceDarkSurface: Boolean,
+    onDismiss: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val palette = rememberNiAdaptiveContentColors(forceDarkSurface = forceDarkSurface)
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Text(
+            text = stringResource(R.string.player_cover_preview_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+        val meta = listOf(candidate.title, candidate.artist)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Text(
+                text = meta,
+                color = palette.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp),
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            thickness = 0.5.dp,
+            color = palette.divider,
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.metaBackground),
+        ) {
+            MotionCoverVideo(
+                url = candidate.motionUrl,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            thickness = 0.5.dp,
+            color = palette.divider,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.player_cancel), color = palette.textSecondary)
+            }
+            Spacer(Modifier.size(8.dp))
+            TextButton(onClick = onApply) {
+                Text(
+                    text = stringResource(R.string.player_cover_preview_apply),
+                    color = palette.accent,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
     }
 }
