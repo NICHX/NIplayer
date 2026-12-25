@@ -462,6 +462,7 @@ private fun providerLabel(provider: LyricProvider): String = stringResource(
         LyricProvider.LRCLIB -> R.string.player_lyric_provider_lrclib
         LyricProvider.NETEASE -> R.string.player_lyric_provider_netease
         LyricProvider.QQ_MUSIC -> R.string.player_lyric_provider_qq
+        LyricProvider.KUGOU -> R.string.player_lyric_provider_kugou
     },
 )
 

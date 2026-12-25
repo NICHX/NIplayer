@@ -25,6 +25,17 @@ internal object LyricsPayloadParsers {
         return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
     }
 
+    /** 解码酷狗音乐下载接口返回的 Base64 文本（UTF-8）。 */
+    fun decodeKugouText(raw: String?): String {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return ""
+        return try {
+            String(Base64.getMimeDecoder().decode(text), StandardCharsets.UTF_8)
+        } catch (_: IllegalArgumentException) {
+            text
+        }
+    }
+
     /** 解码 QQ 音乐歌词文本：可能是 Base64，也可能含 HTML 实体。 */
     fun decodeQqText(raw: String?): String {
         val text = raw?.trim().orEmpty()

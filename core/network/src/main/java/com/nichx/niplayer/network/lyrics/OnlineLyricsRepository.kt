@@ -22,6 +22,41 @@ class OnlineLyricsRepository @Inject constructor(
     private val service: LyricsSearchService,
 ) {
 
+    private data class CachedOutcome(
+        val outcome: LyricSearchOutcome,
+        val timestampMs: Long,
+    )
+
+    /** 搜索结果内存缓存：同一查询 10 分钟内直接命中，减少重复请求（LRU 上限 24 条）。 */
+    private val cache = object : LinkedHashMap<String, CachedOutcome>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedOutcome>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
+
+    private fun cacheKey(keyword: String, durationMs: Long?): String {
+        val bucket = ((durationMs ?: -1L).coerceAtLeast(0L) / 5_000L)
+        return "${keyword.trim().lowercase()}|$bucket"
+    }
+
+    private fun getCached(key: String): LyricSearchOutcome? = synchronized(cache) {
+        val entry = cache[key] ?: return null
+        if (System.currentTimeMillis() - entry.timestampMs > CACHE_TTL_MS) {
+            cache.remove(key)
+            return null
+        }
+        entry.outcome
+    }
+
+    private fun putCached(key: String, outcome: LyricSearchOutcome) = synchronized(cache) {
+        if (outcome.candidates.isNotEmpty()) {
+            cache[key] = CachedOutcome(outcome, System.currentTimeMillis())
+        }
+    }
+
+    fun clearSearchCache() {
+        synchronized(cache) { cache.clear() }
+    }
+
     /**
      * 搜索在线歌词。
      *
@@ -46,6 +81,11 @@ class OnlineLyricsRepository @Inject constructor(
             send(LyricSearchOutcome(emptyList()))
             return@channelFlow
         }
+        val key = cacheKey(trimmed, durationMs)
+        getCached(key)?.let { cached ->
+            send(cached)
+            return@channelFlow
+        }
         val providers = LyricProvider.entries
         val resultsChannel = Channel<Pair<LyricProvider, Result<List<LyricCandidate>>>>(Channel.UNLIMITED)
         val collected = LinkedHashMap<LyricProvider, List<LyricCandidate>>()
@@ -55,7 +95,7 @@ class OnlineLyricsRepository @Inject constructor(
             providers.forEach { provider ->
                 launch {
                     val result = try {
-                        Result.success(service.search(provider, trimmed))
+                        Result.success(service.search(provider, trimmed, durationMs))
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -79,7 +119,19 @@ class OnlineLyricsRepository @Inject constructor(
                         failedProviders = failed.toList(),
                     ),
                 )
+                if (collected.size + failed.size == providers.size && collected.isNotEmpty()) {
+                    val finalOutcome = LyricSearchOutcome(
+                        candidates = LyricsRanker.rank(trimmed, durationMs, merged),
+                        failedProviders = failed.toList(),
+                    )
+                    putCached(key, finalOutcome)
+                }
             }
         }
+    }
+
+    private companion object {
+        const val CACHE_TTL_MS = 10 * 60 * 1000L
+        const val MAX_CACHE_ENTRIES = 24
     }
 }

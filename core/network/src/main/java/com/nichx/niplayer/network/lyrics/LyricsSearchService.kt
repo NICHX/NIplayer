@@ -33,7 +33,11 @@ class LyricsSearchService @Inject constructor(
         .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
-    suspend fun search(provider: LyricProvider, keyword: String): List<LyricCandidate> {
+    suspend fun search(
+        provider: LyricProvider,
+        keyword: String,
+        durationMs: Long? = null,
+    ): List<LyricCandidate> {
         val query = keyword.trim()
         if (query.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
@@ -41,6 +45,7 @@ class LyricsSearchService @Inject constructor(
                 LyricProvider.LRCLIB -> searchLrclib(query)
                 LyricProvider.NETEASE -> searchNetease(query)
                 LyricProvider.QQ_MUSIC -> searchQq(query)
+                LyricProvider.KUGOU -> searchKugou(query, durationMs)
             }
         }
     }
@@ -181,6 +186,70 @@ class LyricsSearchService @Inject constructor(
     }
 
     // -----------------------------------------------------------------------
+    // 酷狗音乐
+    // -----------------------------------------------------------------------
+
+    private suspend fun searchKugou(keyword: String, durationMs: Long?): List<LyricCandidate> {
+        val builder = KUGOU_LYRIC_SEARCH.toHttpUrl().newBuilder()
+            .addQueryParameter("ver", "1")
+            .addQueryParameter("man", "yes")
+            .addQueryParameter("client", "mobi")
+            .addQueryParameter("keyword", keyword)
+        if (durationMs != null && durationMs > 0L) {
+            builder.addQueryParameter("duration", durationMs.toString())
+        }
+        val response = moshi.adapter(KugouLyricSearchResponseDto::class.java)
+            .fromJson(get(builder.build().toString(), KUGOU_HEADERS))
+        val candidates = response?.candidates.orEmpty()
+            .filter { it.id != null && it.accesskey != null }
+            .filter { it.content_format == null || it.content_format == 1 }
+            .take(MAX_RESULTS_PER_PROVIDER)
+        if (candidates.isEmpty()) return emptyList()
+        return coroutineScope {
+            candidates.map { candidate ->
+                async {
+                    try {
+                        fetchKugouLyric(candidate)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private fun fetchKugouLyric(candidate: KugouLyricCandidateDto): LyricCandidate? {
+        val id = candidate.id ?: return null
+        val accessKey = candidate.accesskey ?: return null
+        val url = KUGOU_LYRIC_DOWNLOAD.toHttpUrl().newBuilder()
+            .addQueryParameter("ver", "1")
+            .addQueryParameter("client", "pc")
+            .addQueryParameter("id", id)
+            .addQueryParameter("accesskey", accessKey)
+            .addQueryParameter("fmt", "lrc")
+            .addQueryParameter("charset", "utf8")
+            .build()
+            .toString()
+        val dto = moshi.adapter(KugouLyricDownloadResponseDto::class.java)
+            .fromJson(get(url, KUGOU_HEADERS)) ?: return null
+        val lyrics = LyricsPayloadParsers.decodeKugouText(dto.content).trim()
+        if (lyrics.isBlank() || !lyrics.contains("[")) return null
+        val title = candidate.song?.trim().orEmpty()
+        if (title.isBlank()) return null
+        return LyricCandidate(
+            id = "kugou:$id",
+            provider = LyricProvider.KUGOU,
+            title = title,
+            artist = candidate.singer?.trim().orEmpty(),
+            album = null,
+            durationMs = candidate.duration?.takeIf { it > 0L },
+            lyrics = lyrics,
+        )
+    }
+
+    // -----------------------------------------------------------------------
     // LRCLIB
     // -----------------------------------------------------------------------
 
@@ -297,6 +366,8 @@ class LyricsSearchService @Inject constructor(
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
         const val QQ_BASE = "https://c.y.qq.com"
+        const val KUGOU_LYRIC_SEARCH = "https://krcs.kugou.com/search"
+        const val KUGOU_LYRIC_DOWNLOAD = "https://lyrics.kugou.com/download"
 
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -305,6 +376,12 @@ class LyricsSearchService @Inject constructor(
         val NETEASE_HEADERS = mapOf(
             "Referer" to "https://music.163.com/",
             "User-Agent" to USER_AGENT,
+        )
+
+        val KUGOU_HEADERS = mapOf(
+            "User-Agent" to USER_AGENT,
+            "Accept" to "application/json",
+            "Referer" to "https://www.kugou.com/",
         )
 
         val QQ_HEADERS = mapOf(

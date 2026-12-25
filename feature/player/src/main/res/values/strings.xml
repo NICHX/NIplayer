@@ -317,6 +317,7 @@
     <string name="player_lyric_provider_lrclib">LRCLIB</string>
     <string name="player_lyric_provider_netease">网易云音乐</string>
     <string name="player_lyric_provider_qq">QQ 音乐</string>
+    <string name="player_lyric_provider_kugou">酷狗音乐</string>
 
     <!-- VR 环视 -->
     <string name="player_vr">VR 环视</string>

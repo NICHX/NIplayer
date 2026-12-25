@@ -165,6 +165,15 @@ class LyricsPayloadParsersTest {
     }
 
     @Test
+    fun `酷狗 Base64 文本解码`() {
+        val raw = "[00:00.00]晴天"
+        val encoded = java.util.Base64.getEncoder().encodeToString(raw.toByteArray(Charsets.UTF_8))
+        assertEquals(raw, LyricsPayloadParsers.decodeKugouText(encoded))
+        assertEquals("", LyricsPayloadParsers.decodeKugouText(null))
+        assertEquals(raw, LyricsPayloadParsers.decodeKugouText(raw))
+    }
+
+    @Test
     fun `剥离 JSONP 包壳`() {
         assertEquals("{\"a\":1}", LyricsPayloadParsers.stripJsonpOrWrapper("callback({\"a\":1});"))
         assertEquals("{\"a\":1}", LyricsPayloadParsers.stripJsonpOrWrapper("  {\"a\":1}  "))

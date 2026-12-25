@@ -316,6 +316,7 @@
     <string name="player_lyric_provider_lrclib">LRCLIB</string>
     <string name="player_lyric_provider_netease">NetEase</string>
     <string name="player_lyric_provider_qq">QQ Music</string>
+    <string name="player_lyric_provider_kugou">Kugou Music</string>
 
     <!-- VR look-around -->
     <string name="player_vr">VR Look-around</string>

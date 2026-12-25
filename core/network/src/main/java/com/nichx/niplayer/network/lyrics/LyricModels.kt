@@ -11,6 +11,7 @@ enum class LyricProvider {
     LRCLIB,
     NETEASE,
     QQ_MUSIC,
+    KUGOU,
 }
 
 /**
@@ -160,6 +161,34 @@ data class QqSingerDto(
 data class QqLyricResponseDto(
     val lyric: String? = null,
     val trans: String? = null,
+)
+
+// ---------------------------------------------------------------------------
+// 酷狗音乐 DTO
+// ---------------------------------------------------------------------------
+
+@JsonClass(generateAdapter = true)
+data class KugouLyricSearchResponseDto(
+    val candidates: List<KugouLyricCandidateDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class KugouLyricCandidateDto(
+    val id: String? = null,
+    val accesskey: String? = null,
+    val song: String? = null,
+    val singer: String? = null,
+    val duration: Long? = null,
+    val content_format: Int? = null,
+    val score: Int? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class KugouLyricDownloadResponseDto(
+    val status: Int? = null,
+    val content: String? = null,
+    val fmt: String? = null,
+    val charset: String? = null,
 )
 
 /** 歌词文本是否包含逐字时间轴（Enhanced LRC 的 `<mm:ss.xx>` 或 `.nilyric` 的 `[[mm:ss.xx]]`）。 */
