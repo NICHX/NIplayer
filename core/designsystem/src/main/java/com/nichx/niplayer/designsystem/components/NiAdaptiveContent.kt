@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 
 /**
@@ -56,6 +57,11 @@ fun rememberNiAdaptiveContentColors(
         }
         effective.luminance() < 0.5f
     }
+    val themePrimary = MaterialTheme.colorScheme.primary
+    // 强调色始终跟随当前主题色；深色面板上若主题主色过暗，则按同一色相向白色提亮到可读亮度，
+    // 避免此前硬编码浅蓝导致选中态与主题色不一致。
+    val accent = readableAccentOnSurface(themePrimary, darkPanel)
+    val accentInk = onAccentFor(accent)
     return if (darkPanel) {
         val text = Color(0xFFF5F5F7)
         NiAdaptiveContentColors(
@@ -63,8 +69,8 @@ fun rememberNiAdaptiveContentColors(
             textPrimary = text,
             textSecondary = text.copy(alpha = 0.82f),
             textTertiary = text.copy(alpha = 0.70f),
-            accent = Color(0xFF9CC7FF),
-            onAccent = Color(0xFF08233F),
+            accent = accent,
+            onAccent = accentInk,
             metaBackground = Color.White.copy(alpha = 0.10f),
             metaBorder = Color.White.copy(alpha = 0.26f),
             divider = Color.White.copy(alpha = 0.14f),
@@ -74,14 +80,13 @@ fun rememberNiAdaptiveContentColors(
         )
     } else {
         val text = Color(0xFF111318)
-        val accent = MaterialTheme.colorScheme.primary
         NiAdaptiveContentColors(
             isDarkSurface = false,
             textPrimary = text,
             textSecondary = text.copy(alpha = 0.80f),
             textTertiary = text.copy(alpha = 0.66f),
             accent = accent,
-            onAccent = MaterialTheme.colorScheme.onPrimary,
+            onAccent = accentInk,
             metaBackground = text.copy(alpha = 0.08f),
             metaBorder = text.copy(alpha = 0.24f),
             divider = text.copy(alpha = 0.12f),
@@ -91,3 +96,26 @@ fun rememberNiAdaptiveContentColors(
         )
     }
 }
+
+/** 深色面板上保证主题强调色可读所需的最低相对亮度。 */
+private const val DARK_ACCENT_MIN_LUMINANCE = 0.42f
+
+/**
+ * 让强调色既保持主题色相，又在当前面板底色上可读：
+ * - 深色面板：过暗时与原主题色按比例向白色混合，直到达到最低亮度；
+ * - 浅色面板：直接使用主题色（浅底上过亮的主色较少见，且 Material 主题已按明暗配对）。
+ */
+private fun readableAccentOnSurface(primary: Color, darkSurface: Boolean): Color {
+    if (!darkSurface || primary.luminance() >= DARK_ACCENT_MIN_LUMINANCE) return primary
+    var mix = 0.18f
+    var candidate = lerp(primary, Color.White, mix)
+    while (candidate.luminance() < DARK_ACCENT_MIN_LUMINANCE && mix < 0.9f) {
+        mix = (mix + 0.12f).coerceAtMost(0.9f)
+        candidate = lerp(primary, Color.White, mix)
+    }
+    return candidate
+}
+
+/** 按强调色实际亮度选择深/浅前景，保证选中胶囊与按钮文字对比度。 */
+private fun onAccentFor(accent: Color): Color =
+    if (accent.luminance() > 0.55f) Color(0xFF0B1520) else Color.White

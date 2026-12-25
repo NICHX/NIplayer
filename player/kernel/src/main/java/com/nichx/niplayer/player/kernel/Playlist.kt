@@ -23,7 +23,20 @@ data class PlaylistItem(
     val fileName: String,
     val mediaTypeValue: String,
     val fileSize: Long = 0L,
-)
+    /** CUE 分轨等场景下的展示标题；为空时回退 [fileName]。 */
+    val displayTitle: String? = null,
+    /** CUE 分轨的歌手/演出者；为空时回退 [fileName]。 */
+    val displayArtist: String? = null,
+    /** 裁剪起点（毫秒）；CUE 分轨的 INDEX 01 位置，0 表示从头播放。 */
+    val clipStartMs: Long = 0L,
+    /** 裁剪终点（毫秒，相对原文件）；null 表示播放到文件结尾。 */
+    val clipEndMs: Long? = null,
+    /** 覆盖默认 `${libraryId}:${filePath}` 去重键；CUE 分轨用于区分同一音频内的不同曲目。 */
+    val uniqueKeyOverride: String? = null,
+) {
+    /** 播放列表/播放器展示用标题。 */
+    val titleForDisplay: String get() = displayTitle?.takeIf { it.isNotBlank() } ?: fileName
+}
 
 /**
  * 一次播放列表快照：同目录可连播列表与当前起始索引。

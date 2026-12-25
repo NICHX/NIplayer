@@ -15,7 +15,6 @@ import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.DownloadSettings
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.designsystem.components.DownloadTargetChooserDialog
-import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.LocalAppMessageController
 import com.nichx.niplayer.designsystem.theme.MotionTokens
 import com.nichx.niplayer.designsystem.theme.NiExtraColors
@@ -137,7 +136,6 @@ fun AudioPlayerScreen(
     val sleepTimerRemaining by audioPlaybackManager?.sleepTimerRemaining?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf<Int?>(null) }
     val sleepTimerText = sleepTimerRemaining?.let { formatSleepTimer(it) } ?: ""
-    var showSleepTimerDialog by rememberSaveable { mutableStateOf(false) }
 
     // 外部打开 / 分享失败提示（仅本地源显示入口，失败时提示）
     val externalOpenFailedMsg = stringResource(R.string.player_external_open_failed)
@@ -219,8 +217,7 @@ fun AudioPlayerScreen(
     var showLyrics by remember { mutableStateOf(false) }
     var showPlaylist by remember { mutableStateOf(false) }
     var showLyricOptions by rememberSaveable { mutableStateOf(false) }
-    var showLyricSearch by rememberSaveable { mutableStateOf(false) }
-    var showCoverSearch by rememberSaveable { mutableStateOf(false) }
+    var showMetadataMatch by rememberSaveable { mutableStateOf(false) }
 
     // 倍速：音频独立 4 档（0.5/1/1.5/2），偏好走 PlayerSettings.audioSpeedIndex，
     // 与视频 8 档互不影响
@@ -356,7 +353,11 @@ fun AudioPlayerScreen(
             onDownload = { viewModel.requestDownload() },
             onEqualizer = onEqualizer,
             onSpeedSelect = { speedIndex = it },
-            onSleepTimer = { showSleepTimerDialog = true },
+            sleepTimer = SleepTimerMenuControls(
+                isActive = sleepTimerRemaining != null,
+                onSelectMinutes = { minutes -> audioPlaybackManager?.startSleepTimer(minutes) },
+                onCancel = { audioPlaybackManager?.cancelSleepTimer() },
+            ),
             onOpenWith = onOpenWith,
             onShare = onShareExternal,
             onStyleSelect = onStyleSelect,
@@ -365,10 +366,9 @@ fun AudioPlayerScreen(
                 PlayerSettings.lyricTranslationEnabled = showTranslation
             },
             onLyricSourceSelect = { source -> audioPlaybackManager?.selectLyricSource(source) },
-            onSearchOnline = { showLyricSearch = true },
             onRemoveOnline = { audioPlaybackManager?.removeOnlineLyric() },
             onOpenLyrics = { showLyricOptions = true },
-            onMatchCover = { showCoverSearch = true },
+            onOpenMetadataMatch = { showMetadataMatch = true },
             onTogglePerChar = {
                 val next = !perCharLyrics
                 perCharLyrics = next
@@ -430,23 +430,16 @@ fun AudioPlayerScreen(
                         audioPlaybackManager?.selectLyricSource(source)
                         showLyricOptions = false
                     },
-                    onSearchOnline = {
-                        showLyricOptions = false
-                        showLyricSearch = true
-                    },
                     onRemoveOnline = { audioPlaybackManager?.removeOnlineLyric() },
                     onDismiss = { showLyricOptions = false },
                 ),
             )
         }
 
-        if (showLyricSearch) {
-            LyricSearchSheet(onDismiss = { showLyricSearch = false }, forceDarkSurface = false)
-        }
-
-        if (showCoverSearch) {
-            CoverSearchSheet(
-                onDismiss = { showCoverSearch = false },
+        if (showMetadataMatch) {
+            MetadataMatchSheet(
+                initialMode = MetadataMatchMode.LYRICS,
+                onDismiss = { showMetadataMatch = false },
                 forceDarkSurface = false,
                 hasMatchedCover = hasMatchedCover,
             )
@@ -460,24 +453,6 @@ fun AudioPlayerScreen(
                 onDownloadToPath = { path, dirName, setAsPreset ->
                     viewModel.downloadToPath(path, dirName, setAsPreset)
                 },
-            )
-        }
-
-        if (showSleepTimerDialog) {
-            val items = buildList {
-                add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_minutes, 15), onClick = { audioPlaybackManager?.startSleepTimer(15); showSleepTimerDialog = false }))
-                add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_minutes, 30), onClick = { audioPlaybackManager?.startSleepTimer(30); showSleepTimerDialog = false }))
-                add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_minutes, 60), onClick = { audioPlaybackManager?.startSleepTimer(60); showSleepTimerDialog = false }))
-                add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_minutes, 90), onClick = { audioPlaybackManager?.startSleepTimer(90); showSleepTimerDialog = false }))
-                add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_minutes, 120), onClick = { audioPlaybackManager?.startSleepTimer(120); showSleepTimerDialog = false }))
-                if (sleepTimerRemaining != null) {
-                    add(NiDialogItem(label = stringResource(R.string.player_sleep_timer_off), onClick = { audioPlaybackManager?.cancelSleepTimer(); showSleepTimerDialog = false }))
-                }
-            }
-            PlayerListDialog(
-                title = stringResource(R.string.player_sleep_timer),
-                items = items,
-                onDismiss = { showSleepTimerDialog = false },
             )
         }
 

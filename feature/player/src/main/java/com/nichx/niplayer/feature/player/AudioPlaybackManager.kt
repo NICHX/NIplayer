@@ -20,10 +20,11 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.nichx.niplayer.common.media.EmbeddedId3
 import com.nichx.niplayer.common.media.ExternalMediaShare
 import com.nichx.niplayer.datastore.AudioPlayerStyle
-import com.nichx.niplayer.datastore.AudioSettings
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.datastore.ThumbnailSettings
 import com.nichx.niplayer.database.dao.MediaLibraryDao
@@ -946,7 +947,7 @@ class AudioPlaybackManager @Inject constructor(
                             false
                         }
                     } finally {
-                        runCatching { storage.close() }
+                        withContext(NonCancellable) { closeStorageQuietly(storage) }
                     }
                 } else {
                     // 本地直链/下载缓存
@@ -963,6 +964,17 @@ class AudioPlaybackManager @Inject constructor(
                     if (ok) R.string.player_cover_write_back_done else R.string.player_cover_write_back_failed,
                 ),
             )
+        }
+    }
+
+    /** 关闭存储连接：忽略关闭异常，避免覆盖封面写入结果（需在 NonCancellable 中调用）。 */
+    private suspend fun closeStorageQuietly(storage: Storage) {
+        try {
+            storage.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 忽略关闭异常
         }
     }
 
@@ -1095,25 +1107,40 @@ class AudioPlaybackManager @Inject constructor(
 
     /**
      * 读取远程音频文件的内嵌歌词：先读一份头部；标签区被截断时按所需长度追读一次。
+     * AIFF / DSF / DFF 的 ID3 标签不在文件开头，走容器标签定位读取。
      */
     private suspend fun readRemoteEmbeddedLyrics(storage: Storage, audioPath: String): String? {
         val file = MediaSourceBuilder.createVirtualFile(audioPath, audioPath.substringAfterLast('/'))
-        var head = storage.readFileBytes(file, EmbeddedLyricsReader.DEFAULT_HEAD_BYTES) ?: return null
-        EmbeddedLyricsReader.parse(head)?.let { return it }
-        val required = EmbeddedLyricsReader.requiredHeadBytes(head) ?: return null
-        head = storage.readFileBytes(file, required) ?: return null
-        return EmbeddedLyricsReader.parse(head)
+        var head = storage.readFileBytes(file, EmbeddedLyricsReader.DEFAULT_HEAD_BYTES)
+        if (head != null) {
+            EmbeddedLyricsReader.parse(head)?.let { return it }
+            val required = EmbeddedLyricsReader.requiredHeadBytes(head)
+            if (required != null) {
+                head = storage.readFileBytes(file, required)
+                if (head != null) EmbeddedLyricsReader.parse(head)?.let { return it }
+            }
+        }
+        return ContainerTagReader.readStorageTag(storage, file)?.let { EmbeddedId3.parseUslt(it) }
     }
 
-    /** 读取本地音频文件的内嵌歌词：先读一份头部；标签区被截断时按所需长度追读一次。 */
-    private fun readLocalEmbeddedLyrics(audioPath: String): String? {
+    /**
+     * 读取本地音频文件的内嵌歌词：先读一份头部；标签区被截断时按所需长度追读一次。
+     * AIFF / DSF / DFF 的 ID3 标签不在文件开头，走容器标签定位读取。
+     */
+    private suspend fun readLocalEmbeddedLyrics(audioPath: String): String? {
         val file = File(audioPath)
         if (!file.exists()) return null
-        var head = file.readHead(EmbeddedLyricsReader.DEFAULT_HEAD_BYTES) ?: return null
-        EmbeddedLyricsReader.parse(head)?.let { return it }
-        val required = EmbeddedLyricsReader.requiredHeadBytes(head) ?: return null
-        head = file.readHead(required) ?: return null
-        return EmbeddedLyricsReader.parse(head)
+        var head = file.readHead(EmbeddedLyricsReader.DEFAULT_HEAD_BYTES)
+        if (head != null) {
+            EmbeddedLyricsReader.parse(head)?.let { return it }
+            val required = EmbeddedLyricsReader.requiredHeadBytes(head)
+            if (required != null) {
+                head = file.readHead(required)
+                if (head != null) EmbeddedLyricsReader.parse(head)?.let { return it }
+            }
+        }
+        val tag = ContainerTagReader.readLocalTag(file) ?: return null
+        return EmbeddedId3.parseUslt(tag)
     }
 
     /** 读取文件开头的至多 [maxBytes] 字节；读取失败返回 null。 */
@@ -1250,6 +1277,8 @@ class AudioPlaybackManager @Inject constructor(
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _isPlaying.value = isPlaying
+            // 播放/暂停立即联动桌面小组件与锁屏歌词通知（暂停时同步收起锁屏歌词）
+            refreshLyricWidget(_positionMs.value)
             // 成功恢复播放：重置自动重试计数，供下次网络故障再次使用
             if (isPlaying) {
                 autoRetryCount = 0
@@ -1438,6 +1467,8 @@ class AudioPlaybackManager @Inject constructor(
         playlist: List<PlaylistItem> = emptyList(),
         startIndex: Int = -1,
         history: HistoryDescriptor? = null,
+        clipStartMs: Long = 0L,
+        clipEndMs: Long? = null,
     ) {
         val player = ensurePlayer()
 
@@ -1480,7 +1511,7 @@ class AudioPlaybackManager @Inject constructor(
             .build()
 
         val customAudioExtractors = LosslessAudioExtractorsFactory()
-        val mediaSource = when (source) {
+        val rawMediaSource = when (source) {
             is NxMediaSource.Http -> {
                 val dataSourceFactory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
@@ -1500,6 +1531,19 @@ class AudioPlaybackManager @Inject constructor(
                 ProgressiveMediaSource.Factory(source.factory, customAudioExtractors)
                     .createMediaSource(mediaItem)
             }
+        }
+        // CUE 分轨：按 INDEX 01 查找到下一轨的区间裁剪播放
+        val safeClipStart = clipStartMs.coerceAtLeast(0L)
+        val safeClipEnd = clipEndMs?.takeIf { it > safeClipStart }
+        val mediaSource = if (safeClipStart > 0L || safeClipEnd != null) {
+            ClippingMediaSource.Builder(rawMediaSource)
+                .setStartPositionUs(safeClipStart * 1000L)
+                .apply {
+                    if (safeClipEnd != null) setEndPositionUs(safeClipEnd * 1000L)
+                }
+                .build()
+        } else {
+            rawMediaSource
         }
 
         _isLocalSource.value = source is NxMediaSource.Local
@@ -1678,7 +1722,7 @@ class AudioPlaybackManager @Inject constructor(
                 val storage = withContext(Dispatchers.IO) { storageFactory.create(library) }
                     ?: return@withLock false
                 val file = MediaSourceBuilder.createVirtualFile(item.filePath, item.fileName, item.fileSize)
-                val uniqueKey = "${library.id}:${item.filePath}"
+                val uniqueKey = item.uniqueKeyOverride ?: "${library.id}:${item.filePath}"
                 // W-N7：以 uniqueKey 作为 mediaId，与应用层唯一键一致，便于 MediaSession 集成
                 val source = MediaSourceBuilder.buildMediaSource(storage, file, mediaId = uniqueKey)
                 val startPositionMs = withContext(Dispatchers.IO) {
@@ -1689,6 +1733,8 @@ class AudioPlaybackManager @Inject constructor(
                             audioMinDurationMs = PlayerSettings.audioProgressMinDurationMs,
                         ) ?: 0L
                 }
+                val displayTitle = item.titleForDisplay
+                val displayArtist = item.displayArtist?.takeIf { it.isNotBlank() } ?: displayTitle
 
                 val newHistory = HistoryDescriptor(
                     uniqueKey = uniqueKey,
@@ -1703,15 +1749,17 @@ class AudioPlaybackManager @Inject constructor(
                 exoPlayer?.let { player -> fadeOutForTrackSwitch(player) }
                 play(
                     source = source,
-                    title = item.fileName,
+                    title = displayTitle,
                     coverPath = _audioCoverPath.value,
-                    artist = item.fileName,
+                    artist = displayArtist,
                     startPositionMs = startPositionMs,
                     playlist = _playlist.value,
                     startIndex = index,
                     history = newHistory,
+                    clipStartMs = item.clipStartMs,
+                    clipEndMs = item.clipEndMs,
                 )
-                recordPlayStart(newHistory, item.fileName, startPositionMs)
+                recordPlayStart(newHistory, displayTitle, startPositionMs)
                 onTrackChanged?.invoke(newHistory)
                 true
             } catch (e: CancellationException) {
@@ -2062,6 +2110,28 @@ class AudioPlaybackManager @Inject constructor(
                     }
                     return@launch
                 }
+                // 本地 file:// 冷门容器（AIFF / DSF / DFF）：ID3 可能在容器块或文件尾部，
+                // 自行定位解析 APIC 封面，不依赖平台 MediaMetadataRetriever。
+                if (uri.scheme == "file") {
+                    val localFile = File(uri.path.orEmpty())
+                    val embeddedPicture = ContainerTagReader.readLocalTag(localFile)
+                        ?.let { EmbeddedId3.parseFirstApic(it) }
+                    if (embeddedPicture != null) {
+                        val bitmap = BitmapFactory.decodeByteArray(embeddedPicture, 0, embeddedPicture.size)
+                        if (bitmap != null) {
+                            cacheFile.parentFile?.mkdirs()
+                            FileOutputStream(cacheFile).use { out ->
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                            }
+                            val path = cacheFile.absolutePath
+                            if (currentHistory?.uniqueKey == uniqueKey) {
+                                _audioCoverPath.value = path
+                                updateCoverPath(path)
+                            }
+                            return@launch
+                        }
+                    }
+                }
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, uri)
@@ -2094,8 +2164,9 @@ class AudioPlaybackManager @Inject constructor(
                 } finally {
                     retriever.release()
                 }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 if (currentHistory?.uniqueKey == uniqueKey) {
                     _audioCoverPath.value = null
                     updateCoverPath(null)
@@ -2109,24 +2180,42 @@ class AudioPlaybackManager @Inject constructor(
     private var widgetLrcSource: String? = null
     private var widgetLrcLines: List<LrcLine> = emptyList()
     private var widgetLastLine: String? = null
+    private var widgetLastTranslation: String? = null
     private var widgetLastTitle: String? = null
     private var widgetLastPlaying: Boolean? = null
+    private var widgetLastLockEnabled: Boolean? = null
 
-    /** 推送当前歌词行到桌面歌词小组件（仅在行/标题/播放态变化时更新，避免每秒无条件跨进程刷新）。 */
+    /** 推送当前歌词行到桌面歌词小组件与锁屏歌词通知（仅在行/标题/播放态/开关变化时刷新）。 */
     private fun refreshLyricWidget(positionMs: Long, force: Boolean = false) {
         val lrc = _lrcText.value
-        if (lrc != widgetLrcSource) {
-            widgetLrcSource = lrc
-            widgetLrcLines = runCatching { lrc?.let { LrcParser.parse(it) } }.getOrNull().orEmpty()
+        val word = _wordLrcText.value
+        val sourceKey = (lrc ?: "") + "\u0000" + (word ?: "")
+        if (sourceKey != widgetLrcSource) {
+            widgetLrcSource = sourceKey
+            widgetLrcLines = runCatching {
+                if (lrc != null || word != null) LrcParser.parse(lrc, word) else emptyList()
+            }.getOrNull().orEmpty()
         }
-        val line = widgetLrcLines.lastOrNull { it.timeMs <= positionMs }?.text?.trim().orEmpty()
+        val currentLine = widgetLrcLines.lastOrNull { it.timeMs <= positionMs }
+        val line = currentLine?.text?.trim().orEmpty()
+        val translation = currentLine?.translation?.trim()?.takeIf { it.isNotEmpty() }
         val title = _currentTitle.value
         val playing = _isPlaying.value
-        if (!force && line == widgetLastLine && title == widgetLastTitle && playing == widgetLastPlaying) return
+        val lockEnabled = PlayerSettings.lockScreenLyricEnabled
+        if (!force &&
+            line == widgetLastLine &&
+            translation == widgetLastTranslation &&
+            title == widgetLastTitle &&
+            playing == widgetLastPlaying &&
+            lockEnabled == widgetLastLockEnabled
+        ) return
         widgetLastLine = line
+        widgetLastTranslation = translation
         widgetLastTitle = title
         widgetLastPlaying = playing
+        widgetLastLockEnabled = lockEnabled
         runCatching { LyricWidgetProvider.updateAll(context, title, line, playing) }
+        runCatching { LockScreenLyricNotifier.update(context, title, line, translation, playing) }
     }
 
     /** 本会话内已尝试且未匹配到在线封面的曲目，避免反复请求。 */
@@ -2274,6 +2363,7 @@ class AudioPlaybackManager @Inject constructor(
 
     fun release() {
         AudioRhythmBus.reset()
+        LockScreenLyricNotifier.cancel(context)
         volumeFadeJob?.cancel()
         volumeFadeJob = null
         stopService()

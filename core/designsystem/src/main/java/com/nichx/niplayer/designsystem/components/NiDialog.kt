@@ -35,7 +35,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nichx.niplayer.designsystem.R
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import kotlin.uuid.Uuid
 
 // ──────── 主题感知的磨砂玻璃调色板 ────────

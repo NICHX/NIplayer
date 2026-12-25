@@ -80,7 +80,7 @@ internal data class AudioPlayerActions(
     val onDownload: () -> Unit,
     val onEqualizer: () -> Unit,
     val onSpeedSelect: (Int) -> Unit,
-    val onSleepTimer: () -> Unit,
+    val sleepTimer: SleepTimerMenuControls,
     val onOpenWith: () -> Unit,
     val onShare: () -> Unit,
     val onStyleSelect: (AudioPlayerStyle) -> Unit,
@@ -88,14 +88,12 @@ internal data class AudioPlayerActions(
     val onToggleTranslation: () -> Unit,
     /** 播放器内切换歌词来源。 */
     val onLyricSourceSelect: (LyricSource) -> Unit,
-    /** 打开在线歌词搜索面板。 */
-    val onSearchOnline: () -> Unit,
     /** 移除当前曲目已保存的在线歌词。 */
     val onRemoveOnline: () -> Unit,
-    /** 打开歌词设置面板（显示翻译 / 逐字高亮 / 歌词来源 / 在线歌词）。 */
+    /** 打开歌词设置面板（显示翻译 / 逐字高亮 / 歌词来源）。 */
     val onOpenLyrics: () -> Unit,
-    /** 打开单独匹配封面面板。 */
-    val onMatchCover: () -> Unit,
+    /** 打开统一元数据匹配面板（歌词 / 静态封面 / 动态封面）。 */
+    val onOpenMetadataMatch: () -> Unit,
     /** 切换逐字高亮开关。 */
     val onTogglePerChar: () -> Unit,
 )
@@ -111,4 +109,16 @@ internal data class LyricMenuControls(
     val selectedSource: LyricSource? = null,
     val selectedWordTimed: Boolean = false,
     val onOpenLyrics: () -> Unit = {},
+)
+
+/**
+ * 「更多 → 睡眠定时」二级菜单的入参打包（状态 + 回调）。
+ *
+ * 睡眠定时由独立选择弹窗改为下拉菜单二级页（与倍速 / 外观一致），
+ * 这里只携带「是否在计时 / 选择分钟 / 关闭定时」三项。
+ */
+internal data class SleepTimerMenuControls(
+    val isActive: Boolean = false,
+    val onSelectMinutes: (Int) -> Unit = {},
+    val onCancel: () -> Unit = {},
 )

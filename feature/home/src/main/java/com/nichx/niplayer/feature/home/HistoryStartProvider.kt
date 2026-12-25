@@ -76,14 +76,25 @@ class HistoryStartProvider @Inject constructor(
         }
 
         return try {
+            // CUE 分轨历史：uniqueKey 形如 "{storageId}:{cuePath}#cue={trackNo}"，
+            // 还原时重新读取 CUE 获取该轨的裁剪区间与演出者，并以真实音频文件为源。
+            val cueInfo = if (history.uniqueKey.contains("#cue=")) {
+                resolveCueHistoryInfo(storage, storageId, history.uniqueKey)
+            } else null
+            val audioPath = history.storagePath ?: history.url
+            val audioName = if (cueInfo != null) {
+                audioPath.substringAfterLast('/')
+            } else {
+                history.videoName
+            }
             val file = MediaSourceBuilder.createVirtualFile(
-                path = history.storagePath ?: "",
-                name = history.videoName,
+                path = audioPath,
+                name = audioName,
             )
             // W-N7 修复：传入 uniqueKey 作为 mediaId
             val source = MediaSourceBuilder.buildMediaSource(storage, file, mediaId = history.uniqueKey)
 
-            val isAudio = isAudioFile(history.videoName)
+            val isAudio = cueInfo != null || isAudioFile(history.videoName) || isAudioFile(audioName)
             // 自动方向模式：视频 + 自动方向时预读视频显示宽高比，让首页续播/快速访问也能在
             // 进入播放器前锁定横/竖屏，避免"先横屏后旋转"（与文件浏览 playFile 一致）。
             val initialAspectRatio = if (!isAudio && PlayerSettings.orientationMode == 2) {
@@ -105,15 +116,18 @@ class HistoryStartProvider @Inject constructor(
                     ),
                     history = HistoryDescriptor(
                         uniqueKey = history.uniqueKey,
-                        url = history.url,
+                        url = if (cueInfo != null) audioPath else history.url,
                         mediaTypeValue = history.mediaType.value,
                         storageId = storageId,
-                        storagePath = history.storagePath,
+                        storagePath = if (cueInfo != null) audioPath else history.storagePath,
                         httpHeader = history.httpHeader,
                         playlistId = history.playlistId,
                     ),
                     isAudio = isAudio,
                     initialAspectRatio = initialAspectRatio,
+                    artist = cueInfo?.artist,
+                    clipStartMs = cueInfo?.clipStartMs ?: 0L,
+                    clipEndMs = cueInfo?.clipEndMs,
                 )
             )
 
@@ -124,8 +138,10 @@ class HistoryStartProvider @Inject constructor(
             // buildAndSetPlaylist 内部写入播放列表槽位，player 开始播放时不依赖 playlist 立即可用
             // （失败不影响播放，仅丢失连播能力）。
             // O-13：使用注入的 AppCoroutineScope 替代游离 CoroutineScope(Dispatchers.IO)
-            appScope.launch {
-                buildAndSetPlaylist(storage, library, file, isAudio)
+            if (cueInfo == null) {
+                appScope.launch {
+                    buildAndSetPlaylist(storage, library, file, isAudio)
+                }
             }
 
             PlayStartResult.Success
@@ -134,6 +150,50 @@ class HistoryStartProvider @Inject constructor(
         } catch (e: Exception) {
             PlayStartResult.Error(e.message ?: context.getString(R.string.play_error_restore_failed))
         }
+    }
+
+    private data class CueHistoryInfo(
+        val clipStartMs: Long,
+        val clipEndMs: Long?,
+        val artist: String?,
+    )
+
+    /** 从 CUE 分轨历史的 uniqueKey 还原该轨的裁剪区间与演出者。 */
+    private suspend fun resolveCueHistoryInfo(
+        storage: Storage,
+        storageId: Int,
+        uniqueKey: String,
+    ): CueHistoryInfo? {
+        val rest = uniqueKey.substringAfter("$storageId:", "")
+        val trackNumber = rest.substringAfterLast("#cue=", "").toIntOrNull() ?: return null
+        val cuePath = rest.substringBeforeLast("#cue=", "")
+        if (cuePath.isBlank()) return null
+        val cueFile = MediaSourceBuilder.createVirtualFile(cuePath, cuePath.substringAfterLast('/'))
+        val bytes = withContext(Dispatchers.IO) {
+            try {
+                storage.readFileBytes(cueFile, 1024 * 1024)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return null
+        val text = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString()
+        }.getOrElse {
+            String(bytes, charset("GB18030"))
+        }
+        val sheet = com.nichx.niplayer.player.kernel.audio.format.CueParser.parse(text)
+        val track = sheet.tracks.firstOrNull { it.number == trackNumber } ?: return null
+        return CueHistoryInfo(
+            clipStartMs = track.startMs,
+            clipEndMs = track.endMs,
+            artist = track.performer ?: sheet.performer,
+        )
     }
 
     /**
@@ -173,7 +233,11 @@ class HistoryStartProvider @Inject constructor(
             // 导致历史/快速访问恢复播放后，连播与播放列表面板顺序与文件浏览页不一致。
             // 改为与文件浏览页共用排序配置。
             val items = files
-                .filter { !it.isDirectory && filter(it.name) }
+                .filter {
+                    !it.isDirectory &&
+                        filter(it.name) &&
+                        !it.name.endsWith(".cue", ignoreCase = true)
+                }
                 .sortedWith(storageFileComparator(FileBrowserSettings.sortFlow.value))
                 .map {
                     PlaylistItem(

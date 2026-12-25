@@ -202,6 +202,7 @@ internal class UsbBitPerfectController(context: Context) {
         }
     }
 
+    @RequiresApi(34)
     private fun publishActive(
         deviceName: String,
         attrs: AudioMixerAttributes,
@@ -237,6 +238,7 @@ internal class UsbBitPerfectController(context: Context) {
     private fun usbDeviceName(device: AudioDeviceInfo): String =
         device.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "USB Audio"
 
+    @RequiresApi(34)
     private fun attributeKey(attrs: AudioMixerAttributes): String =
         "${attrs.format.sampleRate}:${attrs.format.encoding}:${attrs.mixerBehavior}"
 

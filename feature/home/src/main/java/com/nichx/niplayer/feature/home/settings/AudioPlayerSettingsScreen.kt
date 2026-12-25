@@ -91,6 +91,7 @@ fun AudioPlayerSettingsScreen(
     }
     var lyricTranslation by remember { mutableStateOf(PlayerSettings.lyricTranslationEnabled) }
     var autoOnlineLyric by remember { mutableStateOf(PlayerSettings.autoOnlineLyricEnabled) }
+    var lockScreenLyric by remember { mutableStateOf(PlayerSettings.lockScreenLyricEnabled) }
     var widgetTextSize by remember { mutableStateOf(PlayerSettings.lyricWidgetTextSizeSp) }
     var showThresholdDialog by remember { mutableStateOf(false) }
     var showAppearanceDialog by remember { mutableStateOf(false) }
@@ -321,6 +322,19 @@ fun AudioPlayerSettingsScreen(
                     onCheckedChange = {
                         autoOnlineLyric = it
                         PlayerSettings.autoOnlineLyricEnabled = it
+                    },
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 56.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_lock_screen_lyric),
+                    description = stringResource(R.string.player_lock_screen_lyric_desc),
+                    checked = lockScreenLyric,
+                    onCheckedChange = {
+                        lockScreenLyric = it
+                        PlayerSettings.lockScreenLyricEnabled = it
                     },
                 )
                 HorizontalDivider(

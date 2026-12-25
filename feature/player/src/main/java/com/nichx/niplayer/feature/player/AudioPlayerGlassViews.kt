@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,7 +58,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nichx.niplayer.datastore.AudioPlayerStyle
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import com.nichx.niplayer.feature.player.theme.GlassChrome
 
 /**
@@ -112,13 +110,13 @@ internal fun GlassTopBar(
     onSpeedSelect: (Int) -> Unit,
     showDownload: Boolean,
     sleepTimerText: String,
-    onSleepTimer: () -> Unit,
+    sleepTimer: SleepTimerMenuControls,
     showExternalActions: Boolean,
     onOpenWith: () -> Unit,
     onShare: () -> Unit,
     audioStyle: AudioPlayerStyle,
     onStyleSelect: (AudioPlayerStyle) -> Unit,
-    onMatchCover: () -> Unit = {},
+    onOpenMetadataMatch: () -> Unit = {},
     lyricMenu: LyricMenuControls = LyricMenuControls(),
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -181,13 +179,13 @@ internal fun GlassTopBar(
             onSpeedSelect = onSpeedSelect,
             showDownload = showDownload,
             sleepTimerText = sleepTimerText,
-            onSleepTimer = onSleepTimer,
+            sleepTimer = sleepTimer,
             showExternalActions = showExternalActions,
             onOpenWith = onOpenWith,
             onShare = onShare,
             audioStyle = audioStyle,
             onStyleSelect = onStyleSelect,
-            onMatchCover = onMatchCover,
+            onOpenMetadataMatch = onOpenMetadataMatch,
             // 本组件就是简约封面的顶栏，直接用它自己的 chrome 规格（三横线图标）
             chrome = GlassChrome,
             lyricMenu = lyricMenu,

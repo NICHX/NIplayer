@@ -159,11 +159,11 @@ private fun PlaylistSheetContent(
             ) {
                 itemsIndexed(
                     items = playlist,
-                    key = { index, item -> item.filePath },
+                    key = { index, item -> "pl:$index:${item.filePath}:${item.clipStartMs}" },
                 ) { index, item ->
                     val isCurrent = index == currentIndex
                     PlaylistItemRow(
-                        title = item.fileName,
+                        title = item.titleForDisplay,
                         index = index + 1,
                         isCurrent = isCurrent,
                         palette = palette,

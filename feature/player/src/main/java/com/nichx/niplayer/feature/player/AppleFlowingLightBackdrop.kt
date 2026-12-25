@@ -1,7 +1,6 @@
 package com.nichx.niplayer.feature.player
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -25,14 +24,11 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntSize
-import androidx.core.graphics.ColorUtils
 import com.nichx.niplayer.datastore.AppleAuroraMode
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
 import com.nichx.niplayer.player.kernel.audio.AudioRhythmBus
-import java.util.LinkedHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -152,7 +148,7 @@ private fun FlowingLightLayer(
             null
         }
     }
-    if (agslShader != null) {
+    if (agslShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         AgslFlowingLightLayer(
             palette = palette,
             field = field,

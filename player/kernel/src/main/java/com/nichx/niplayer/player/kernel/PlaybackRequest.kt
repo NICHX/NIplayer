@@ -38,6 +38,12 @@ data class PlaybackRequest(
     val history: HistoryDescriptor? = null,
     val isAudio: Boolean = false,
     val initialAspectRatio: Float? = null,
+    /** 展示用歌手（CUE 分轨等）；为空时音频路径回退为标题。 */
+    val artist: String? = null,
+    /** CUE 分轨裁剪起点（毫秒）。 */
+    val clipStartMs: Long = 0L,
+    /** CUE 分轨裁剪终点（毫秒，相对原文件）；null 表示到文件结尾。 */
+    val clipEndMs: Long? = null,
 )
 
 /**

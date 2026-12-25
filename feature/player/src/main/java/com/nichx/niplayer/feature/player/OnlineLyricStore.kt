@@ -94,7 +94,7 @@ internal object OnlineLyricStore {
 
     private fun sha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }
+        return digest.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
     }
 
     private const val KEY_LYRICS = "lyrics"

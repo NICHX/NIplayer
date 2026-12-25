@@ -324,46 +324,19 @@ private fun DropdownGlassOverlay(
             progress.animateTo(0f, MotionTokens.springMenuExit)
         }
     }
-    // 实测菜单尺寸（内容变化时重新测量；用于定位与几何 morph）
-    var menuSize by remember { mutableStateOf(IntSize.Zero) }
+    // 实测菜单尺寸（内容变化时重新测量；用于定位与几何 morph）。
+    // 用 State 持有、只在布局/绘制阶段读取：切页时高度动画逐帧改尺寸若触发重组，
+    // 会连菜单内容与玻璃材质一起每帧重算，debug 下尤为掉帧。
+    val menuSizeState = remember { mutableStateOf(IntSize.Zero) }
+    // 展开方向在首次实测时锁定：菜单内切页（如主菜单 → 较短子页）高度会变化，
+    // 若每次按当前高度重判「上方放不下就翻到下方」，面板会在切页瞬间整体跳到锚点另一侧。
+    // 锁定后高度动画期间始终贴同一侧（上方时底边不动、下方时顶边不动），位置连续不跳变。
+    val placeAboveState = remember { mutableStateOf(false) }
+    val placementLocked = remember { mutableStateOf(false) }
     // 锚点偏屏幕右半 ⇒ 贴右（原点取右上/右下角），否则贴左
     val alignEnd = bounds.left + bounds.width / 2 > screenSize.width / 2
-    // 目标位置：仅在锚点 / 尺寸变化时重算
-    val position = remember(bounds, menuSize, screenSize, alignEnd, anchorGapPx) {
-        if (menuSize == IntSize.Zero) {
-            IntOffset(bounds.left, bounds.bottom + anchorGapPx)
-        } else {
-            val roomBelow = bounds.bottom + anchorGapPx + menuSize.height
-            val yAbove = bounds.top - anchorGapPx - menuSize.height
-            val openAbove = roomBelow > screenSize.height && yAbove > 0
-            val x = if (alignEnd) bounds.right - menuSize.width else bounds.left
-            val y = if (openAbove) yAbove else bounds.bottom + anchorGapPx
-            IntOffset(
-                x.coerceIn(0, (screenSize.width - menuSize.width).coerceAtLeast(0)),
-                y.coerceIn(0, (screenSize.height - menuSize.height).coerceAtLeast(0)),
-            )
-        }
-    }
-    val openAbove = menuSize != IntSize.Zero && position.y < bounds.top
-    val origin = TransformOrigin(
-        pivotFractionX = if (alignEnd) 1f else 0f,
-        pivotFractionY = if (openAbove) 1f else 0f,
-    )
-    // 过冲几何（1.06 为多出的一点回弹）；视觉量（alpha / 模糊）只取 0..1
-    val geometry = progress.value.coerceIn(-0.04f, 1.06f)
-    val visual = progress.value.coerceIn(0f, 1f)
-    // 收起态 = 锚点按钮的相对大小（限制 0.25..1，避免按钮远小于菜单时缩放过头）
-    val collapsedX = if (menuSize.width > 0) {
-        (bounds.width.toFloat() / menuSize.width).coerceIn(0.25f, 1f)
-    } else {
-        0.86f
-    }
-    val collapsedY = if (menuSize.height > 0) {
-        (bounds.height.toFloat() / menuSize.height).coerceIn(0.25f, 1f)
-    } else {
-        0.86f
-    }
     // 模糊随展开渐进（收起时更「清」，展开后到位），与 MeloX 下拉的 blur-in 同源
+    val visual = progress.value.coerceIn(0f, 1f)
     val glassBlur = 6f + (NiGlassSheetBlurRadius.value - 6f) * visual
     // 全屏透明点击层：点击外部关闭
     Box(
@@ -378,16 +351,58 @@ private fun DropdownGlassOverlay(
         // 玻璃菜单卡片：Column + IntrinsicSize.Max 让菜单项垂直排列、宽度贴合最宽项
         Column(
             modifier = Modifier
-                .offset { position }
+                .offset {
+                    val size = menuSizeState.value
+                    if (size == IntSize.Zero) {
+                        IntOffset(bounds.left, bounds.bottom + anchorGapPx)
+                    } else {
+                        val x = if (alignEnd) bounds.right - size.width else bounds.left
+                        val y = if (placeAboveState.value) {
+                            bounds.top - anchorGapPx - size.height
+                        } else {
+                            bounds.bottom + anchorGapPx
+                        }
+                        IntOffset(
+                            x.coerceIn(0, (screenSize.width - size.width).coerceAtLeast(0)),
+                            y.coerceIn(0, (screenSize.height - size.height).coerceAtLeast(0)),
+                        )
+                    }
+                }
                 .onGloballyPositioned { coords ->
                     val measured = IntSize(coords.size.width, coords.size.height)
-                    if (measured != menuSize) menuSize = measured
+                    if (measured != menuSizeState.value) {
+                        // 只在首次拿到真实尺寸时决定展开方向，后续切页改高不再翻边
+                        if (!placementLocked.value && measured.height > 0) {
+                            val roomBelow = bounds.bottom + anchorGapPx + measured.height
+                            val yAbove = bounds.top - anchorGapPx - measured.height
+                            placeAboveState.value = roomBelow > screenSize.height && yAbove > 0
+                            placementLocked.value = true
+                        }
+                        menuSizeState.value = measured
+                    }
                 }
                 .graphicsLayer {
-                    transformOrigin = origin
+                    val size = menuSizeState.value
+                    // 收起态 = 锚点按钮的相对大小（限制 0.25..1，避免按钮远小于菜单时缩放过头）
+                    val collapsedX = if (size.width > 0) {
+                        (bounds.width.toFloat() / size.width).coerceIn(0.25f, 1f)
+                    } else {
+                        0.86f
+                    }
+                    val collapsedY = if (size.height > 0) {
+                        (bounds.height.toFloat() / size.height).coerceIn(0.25f, 1f)
+                    } else {
+                        0.86f
+                    }
+                    // 过冲几何（1.06 为多出的一点回弹）；视觉量（alpha）只取 0..1
+                    val geometry = progress.value.coerceIn(-0.04f, 1.06f)
+                    transformOrigin = TransformOrigin(
+                        pivotFractionX = if (alignEnd) 1f else 0f,
+                        pivotFractionY = if (placeAboveState.value) 1f else 0f,
+                    )
                     scaleX = androidx.compose.ui.util.lerp(collapsedX, 1f, geometry)
                     scaleY = androidx.compose.ui.util.lerp(collapsedY, 1f, geometry)
-                    alpha = visual
+                    alpha = progress.value.coerceIn(0f, 1f)
                 }
                 .width(IntrinsicSize.Max)
                 .then(

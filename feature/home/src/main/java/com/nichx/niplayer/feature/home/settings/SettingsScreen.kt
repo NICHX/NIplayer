@@ -512,6 +512,11 @@ private fun buildSecondarySettingsIndex(
         R.string.settings_lyric_provider_hint, SettingsEntry.AUDIO_PLAYER,
         "歌词来源 在线歌词 网易云 qq 酷狗 酷我 lrclib lyric provider",
     )
+    add(
+        "audio_lock_screen_lyric", R.string.player_lock_screen_lyric,
+        R.string.player_lock_screen_lyric_desc, SettingsEntry.AUDIO_PLAYER,
+        "锁屏歌词 通知栏 歌词 lock screen lyric notification",
+    )
     // 播放器（视频）设置
     add(
         "video_decoder", R.string.settings_entry_player,
@@ -534,7 +539,19 @@ private fun buildSecondarySettingsIndex(
             SettingsEntry.AUDIO_PLAYER -> audioTitle
             SettingsEntry.PLAYER -> videoTitle
             SettingsEntry.EQUALIZER -> equalizerTitle
-            else -> ""
+            SettingsEntry.MEDIA_LIBRARY,
+            SettingsEntry.PLAYBACK_STATS,
+            SettingsEntry.SCAN,
+            SettingsEntry.CACHE,
+            SettingsEntry.DOWNLOAD,
+            SettingsEntry.BACKUP,
+            SettingsEntry.THEME,
+            SettingsEntry.ICON,
+            SettingsEntry.LANGUAGE,
+            SettingsEntry.EXPERIMENTAL,
+            SettingsEntry.UPDATE,
+            SettingsEntry.ABOUT,
+            -> ""
         }
         SettingsSearchRecord(
             id = item.id,

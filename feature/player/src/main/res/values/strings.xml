@@ -216,6 +216,9 @@
     <string name="player_notification_playing">正在播放</string>
     <string name="player_notification_channel">音乐播放</string>
     <string name="player_notification_channel_desc">音乐播放控制</string>
+    <string name="lock_screen_lyric_channel">锁屏歌词</string>
+    <string name="lock_screen_lyric_channel_desc">在锁屏通知中显示当前播放歌曲的歌词</string>
+    <string name="lock_screen_lyric_waiting">等待歌词…</string>
     <string name="player_video_bg_playing">正在后台播放</string>
     <string name="player_video_bg_channel">视频后台播放</string>
     <string name="player_video_bg_channel_desc">视频后台播放控制</string>
@@ -292,6 +295,9 @@
     <string name="player_lyric_embedded_not_found">该文件没有内嵌歌词</string>
     <string name="player_lyric_search_online">在线搜索歌词</string>
     <string name="player_lyric_search_title">搜索歌词</string>
+    <string name="player_metadata_match_title">元数据匹配</string>
+    <string name="player_metadata_match_subtitle">为「%1$s」匹配歌词与封面</string>
+    <string name="player_metadata_tab_lyrics">歌词</string>
     <string name="player_lyric_search_subtitle">为「%1$s」选择一份歌词</string>
     <string name="player_lyric_search_placeholder">输入歌名或歌手</string>
     <string name="player_lyric_search_action">搜索</string>

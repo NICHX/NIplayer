@@ -181,7 +181,7 @@ class LyricsSearchService @Inject constructor(
      * 注意：Apple 的动态封面（animated artwork）需要 MusicKit Developer Token 与 Apple Music API，
      * 公共搜索接口不提供，因此这里只接入静态封面。
      */
-    private suspend fun searchAppleCoverCandidates(keyword: String): List<CoverCandidate> {
+    private fun searchAppleCoverCandidates(keyword: String): List<CoverCandidate> {
         val url = ITUNES_SEARCH.toHttpUrl().newBuilder()
             .addQueryParameter("term", keyword)
             .addQueryParameter("entity", "song")
@@ -284,7 +284,7 @@ class LyricsSearchService @Inject constructor(
         }
     }
 
-    private suspend fun fetchKuwoLyric(song: KuwoSongDto): LyricCandidate? {
+    private fun fetchKuwoLyric(song: KuwoSongDto): LyricCandidate? {
         val musicId = song.musicrid.orEmpty().substringAfterLast('_').filter(Char::isDigit)
         if (musicId.isEmpty()) return null
         val url = KUWO_LYRIC.toHttpUrl().newBuilder()
@@ -407,7 +407,7 @@ class LyricsSearchService @Inject constructor(
         }.awaitAll().filterNotNull()
     }
 
-    private suspend fun fetchNeteaseLyric(song: NeteaseSongDto): LyricCandidate? = try {
+    private fun fetchNeteaseLyric(song: NeteaseSongDto): LyricCandidate? = try {
         val url = NETEASE_BASE.toHttpUrl().newBuilder()
             .addPathSegments("api/song/lyric")
             .addQueryParameter("os", "pc")
@@ -448,7 +448,7 @@ class LyricsSearchService @Inject constructor(
         }.awaitAll().filterNotNull()
     }
 
-    private suspend fun fetchQqLyric(song: QqSongDto): LyricCandidate? = try {
+    private fun fetchQqLyric(song: QqSongDto): LyricCandidate? = try {
         val builder = QQ_BASE.toHttpUrl().newBuilder()
             .addPathSegments("lyric/fcgi-bin/fcg_query_lyric_new.fcg")
             .addQueryParameter("format", "json")

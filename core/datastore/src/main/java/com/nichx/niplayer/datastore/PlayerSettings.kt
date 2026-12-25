@@ -65,6 +65,7 @@ object PlayerSettings {
     private const val KEY_AUTO_MOTION_COVER = "player_auto_motion_cover"
     private const val KEY_AUTO_MOTION_COVER_WIFI_ONLY = "player_auto_motion_cover_wifi_only"
     private const val KEY_AUTO_ONLINE_LYRIC = "player_auto_online_lyric"
+    private const val KEY_LOCK_SCREEN_LYRIC = "player_lock_screen_lyric"
     private const val KEY_LYRIC_WIDGET_TEXT_SIZE_SP = "player_lyric_widget_text_size_sp"
     private const val KEY_APPLE_AURORA_RHYTHM = "player_apple_aurora_rhythm"
     private const val KEY_APPLE_AURORA_MODE = "player_apple_aurora_mode"
@@ -151,6 +152,15 @@ object PlayerSettings {
     var autoOnlineLyricEnabled: Boolean
         get() = mmkv.decodeBool(KEY_AUTO_ONLINE_LYRIC, true)
         set(value) { mmkv.encode(KEY_AUTO_ONLINE_LYRIC, value) }
+
+    /**
+     * 锁屏歌词开关。默认 **false**（需用户主动开启，开启后会额外发一条锁屏可见的歌词通知）。
+     *
+     * 开启后播放中把当前歌词行（含译文）推送到锁屏可见的通知卡片，暂停/停止时自动收起。
+     */
+    var lockScreenLyricEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_LOCK_SCREEN_LYRIC, false)
+        set(value) { mmkv.encode(KEY_LOCK_SCREEN_LYRIC, value) }
 
     /** 桌面歌词小组件正文字号候选（sp）。 */
     val LYRIC_WIDGET_TEXT_SIZE_OPTIONS: List<Int> = listOf(14, 16, 20)

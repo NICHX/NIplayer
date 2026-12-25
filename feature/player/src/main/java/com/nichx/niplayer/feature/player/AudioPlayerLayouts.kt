@@ -86,7 +86,6 @@ import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
 import com.nichx.niplayer.designsystem.theme.MotionTokens
 import com.nichx.niplayer.designsystem.theme.NiExtraColors
-import com.nichx.niplayer.feature.player.theme.AppleLyrics
 import com.nichx.niplayer.feature.player.theme.ChromeDarkInk
 import com.nichx.niplayer.feature.player.theme.ChromeTint
 import com.nichx.niplayer.feature.player.theme.PlayerSkeleton
@@ -257,7 +256,7 @@ internal fun PortraitLayout(
     ) = state
     val (
         onRetry, onSeek, onTogglePlay, onPrevious, onNext, onToggleLyrics, onCyclePlayMode,
-        onShowPlaylist, onBack, onDownload, onEqualizer, onSpeedSelect, onSleepTimer,
+        onShowPlaylist, onBack, onDownload, onEqualizer, onSpeedSelect, sleepTimer,
         onOpenWith, onShare, onStyleSelect,
     ) = actions
 
@@ -638,7 +637,7 @@ internal fun PortraitLayout(
                             onSpeedSelect = onSpeedSelect,
                             showDownload = showDownload,
                             sleepTimerText = sleepTimerText,
-                            onSleepTimer = onSleepTimer,
+                            sleepTimer = sleepTimer,
                             showExternalActions = showExternalActions,
                             onOpenWith = onOpenWith,
                             onShare = onShare,
@@ -646,7 +645,7 @@ internal fun PortraitLayout(
                             audioStyle = style,
                             onStyleSelect = onStyleSelect,
                             lyricMenu = lyricMenu,
-                            onMatchCover = actions.onMatchCover,
+                            onOpenMetadataMatch = actions.onOpenMetadataMatch,
                         )
                     }
                     Box(
@@ -699,14 +698,14 @@ internal fun PortraitLayout(
                 onSpeedSelect = onSpeedSelect,
                 showDownload = showDownload,
                 sleepTimerText = sleepTimerText,
-                onSleepTimer = onSleepTimer,
+                sleepTimer = sleepTimer,
                 showExternalActions = showExternalActions,
                 onOpenWith = onOpenWith,
                 onShare = onShare,
                 audioStyle = style,
                 onStyleSelect = onStyleSelect,
                 lyricMenu = lyricMenu,
-                            onMatchCover = actions.onMatchCover,
+                            onOpenMetadataMatch = actions.onOpenMetadataMatch,
             )
         } else {
         TopBar(
@@ -720,7 +719,7 @@ internal fun PortraitLayout(
             onSpeedSelect = onSpeedSelect,
             showDownload = showDownload,
             sleepTimerText = sleepTimerText,
-            onSleepTimer = onSleepTimer,
+            sleepTimer = sleepTimer,
             showExternalActions = showExternalActions,
             onOpenWith = onOpenWith,
             onShare = onShare,
@@ -728,7 +727,7 @@ internal fun PortraitLayout(
             audioStyle = style,
             onStyleSelect = onStyleSelect,
             lyricMenu = lyricMenu,
-                            onMatchCover = actions.onMatchCover,
+                            onOpenMetadataMatch = actions.onOpenMetadataMatch,
         )
         }
         }
@@ -787,7 +786,7 @@ internal fun PortraitLayout(
                             onSpeedSelect = onSpeedSelect,
                             showDownload = showDownload,
                             sleepTimerText = sleepTimerText,
-                            onSleepTimer = onSleepTimer,
+                            sleepTimer = sleepTimer,
                             showExternalActions = showExternalActions,
                             onOpenWith = onOpenWith,
                             onShare = onShare,
@@ -795,7 +794,7 @@ internal fun PortraitLayout(
                             audioStyle = style,
                             onStyleSelect = onStyleSelect,
                             lyricMenu = lyricMenu,
-                            onMatchCover = actions.onMatchCover,
+                            onOpenMetadataMatch = actions.onOpenMetadataMatch,
                         )
                     }
                 }
@@ -941,7 +940,7 @@ internal fun PortraitLayout(
                                     onSpeedSelect = onSpeedSelect,
                                     showDownload = showDownload,
                                     sleepTimerText = sleepTimerText,
-                                    onSleepTimer = onSleepTimer,
+                                    sleepTimer = sleepTimer,
                                     showExternalActions = showExternalActions,
                                     onOpenWith = onOpenWith,
                                     onShare = onShare,
@@ -949,7 +948,7 @@ internal fun PortraitLayout(
                                     audioStyle = style,
                                     onStyleSelect = onStyleSelect,
                                     lyricMenu = lyricMenu,
-                            onMatchCover = actions.onMatchCover,
+                            onOpenMetadataMatch = actions.onOpenMetadataMatch,
                                 )
                             }
                         }
@@ -1528,7 +1527,7 @@ internal fun LandscapeLayout(
     ) = state
     val (
         onRetry, onSeek, onTogglePlay, onPrevious, onNext, _, onCyclePlayMode,
-        onShowPlaylist, onBack, onDownload, onEqualizer, onSpeedSelect, onSleepTimer,
+        onShowPlaylist, onBack, onDownload, onEqualizer, onSpeedSelect, sleepTimer,
         onOpenWith, onShare, onStyleSelect,
     ) = actions
 
@@ -1750,7 +1749,7 @@ internal fun LandscapeLayout(
                             onMenuOpenChange = { menuOpen = it },
                             showDownload = showDownload,
                             sleepTimerText = sleepTimerText,
-                            onSleepTimer = onSleepTimer,
+                            sleepTimer = sleepTimer,
                             showExternalActions = showExternalActions,
                             onOpenWith = onOpenWith,
                             onShare = onShare,
@@ -1758,7 +1757,7 @@ internal fun LandscapeLayout(
                             audioStyle = style,
                             onStyleSelect = onStyleSelect,
                             lyricMenu = lyricMenu,
-                            onMatchCover = actions.onMatchCover,
+                            onOpenMetadataMatch = actions.onOpenMetadataMatch,
                         )
                     }
 

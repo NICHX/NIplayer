@@ -83,7 +83,7 @@ internal fun PlaylistDialog(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = item.fileName,
+                        text = item.titleForDisplay,
                         color = if (isCurrent) primary else onSurface,
                         fontSize = 14.sp,
                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,

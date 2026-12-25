@@ -73,7 +73,13 @@ import java.util.List;
     outputBufferSize =
         outputFloat ? INITIAL_OUTPUT_BUFFER_SIZE_32BIT : INITIAL_OUTPUT_BUFFER_SIZE_16BIT;
     nativeContext =
-        ffmpegInitialize(codecName, extraData, outputFloat, format.sampleRate, format.channelCount);
+        ffmpegInitialize(
+            codecName,
+            extraData,
+            outputFloat,
+            format.sampleRate,
+            format.channelCount,
+            bitsPerCodedSample(format));
     if (nativeContext == 0) {
       throw new FfmpegDecoderException("Initialization failed.");
     }
@@ -186,11 +192,27 @@ import java.util.List;
    * Returns FFmpeg-compatible codec-specific initialization data ("extra data"), or {@code null} if
    * not required.
    */
+  private static int bitsPerCodedSample(Format format) {
+    switch (format.pcmEncoding) {
+      case C.ENCODING_PCM_8BIT:
+        return 8;
+      case C.ENCODING_PCM_24BIT:
+        return 24;
+      case C.ENCODING_PCM_32BIT:
+      case C.ENCODING_PCM_FLOAT:
+        return 32;
+      case C.ENCODING_PCM_16BIT:
+      default:
+        return 16;
+    }
+  }
+
   @Nullable
   private static byte[] getExtraData(String mimeType, List<byte[]> initializationData) {
     switch (mimeType) {
       case MimeTypes.AUDIO_AAC:
       case MimeTypes.AUDIO_OPUS:
+      case "audio/x-ape":
         return initializationData.get(0);
       case MimeTypes.AUDIO_ALAC:
         return getAlacExtraData(initializationData);
@@ -300,7 +322,8 @@ import java.util.List;
       @Nullable byte[] extraData,
       boolean outputFloat,
       int rawSampleRate,
-      int rawChannelCount);
+      int rawChannelCount,
+      int rawBitsPerCodedSample);
 
   private native int ffmpegDecode(
       long context,

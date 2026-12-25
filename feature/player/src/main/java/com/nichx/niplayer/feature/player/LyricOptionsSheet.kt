@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +56,6 @@ internal data class LyricOptionsCallbacks(
     val onToggleTranslation: () -> Unit,
     val onTogglePerChar: () -> Unit,
     val onSourceSelect: (LyricSource) -> Unit,
-    val onSearchOnline: () -> Unit,
     val onRemoveOnline: () -> Unit,
     val onDismiss: () -> Unit,
 )
@@ -65,11 +63,11 @@ internal data class LyricOptionsCallbacks(
 /**
  * 歌词设置面板（独立玻璃底部面板）。
  *
- * 原先挤在「更多 → 歌词」二级下拉菜单里（显示翻译 / 来源列表 / 在线搜索 / 移除在线）
+ * 原先挤在「更多 → 歌词」二级下拉菜单里（显示翻译 / 来源列表 / 移除在线）
  * 已超出下拉菜单承载能力，改为专用底部面板：
  * - 显示组：显示翻译、逐字高亮；
  * - 歌词来源：单选列表（逐字 / LRC / 在线 / 内嵌）+ 来源说明；
- * - 在线歌词：在线搜索歌词、移除在线歌词。
+ * - 在线歌词：移除在线歌词（搜索在线歌词统一走「更多 → 元数据匹配」入口）。
  *
  * 配色走 [rememberNiAdaptiveContentColors]，在深色播放器 + 浅色主题下自动转为浅色字。
  */
@@ -182,23 +180,15 @@ private fun LyricOptionsContent(
             }
         }
 
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            thickness = 0.5.dp,
-            color = palette.divider,
-        )
-
-        SectionLabel(text = stringResource(R.string.player_lyric_options_online_section), palette = palette)
-
-        ActionRow(
-            icon = Icons.Rounded.Search,
-            text = stringResource(R.string.player_lyric_search_online),
-            color = palette.textPrimary,
-            iconColor = palette.textSecondary,
-            palette = palette,
-            onClick = { callbacks.onSearchOnline() },
-        )
         if (ui.sources.contains(LyricSource.ONLINE)) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                thickness = 0.5.dp,
+                color = palette.divider,
+            )
+
+            SectionLabel(text = stringResource(R.string.player_lyric_options_online_section), palette = palette)
+
             ActionRow(
                 icon = Icons.Rounded.DeleteOutline,
                 text = stringResource(R.string.player_lyric_remove_online),

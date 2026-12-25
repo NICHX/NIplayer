@@ -1,6 +1,11 @@
 package com.nichx.niplayer.feature.home.library
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -11,11 +16,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -28,14 +30,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.FileBrowserSettings
+import com.nichx.niplayer.designsystem.components.NiAdaptiveContentColors
+import com.nichx.niplayer.designsystem.components.NiGlassMenuSubPageHeader
+import com.nichx.niplayer.designsystem.components.rememberNiAdaptiveContentColors
+import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
+import com.nichx.niplayer.designsystem.motion.niPressable
+import com.nichx.niplayer.designsystem.theme.MotionTokens
 
 
 @Composable
@@ -94,7 +102,9 @@ internal fun ViewModeMenuItem(
 ) {
     val selected = current == value
     DropdownMenuItem(
-        modifier = Modifier.height(38.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp),
         text = {
             Text(
                 text = label,
@@ -206,7 +216,9 @@ internal fun ColumnsEntryMenuItem(
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
-        modifier = Modifier.height(38.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp),
         text = {
             Text(
                 text = label,
@@ -232,11 +244,11 @@ internal fun ColumnsEntryMenuItem(
     )
 }
 
-/** 列数选择子页限宽：胶囊按行自动换行，避免撑宽浮层。 */
-private val ColumnsPageWidth = 220.dp
+/** 视图菜单根页的最小宽度：让根页与列数子页同宽，切页时面板宽度不跳变。 */
+internal val ColumnsMenuMinWidth = 220.dp
 
 /**
- * 下一级「列数」选择子页：顶部「‹ 返回 + 标题」，下方全部列数选项自动换行胶囊。
+ * 下一级「列数」选择子页：顶部统一返回页头，下方全部列数选项自动换行胶囊。
  *
  * 把列数从视图主菜单下沉，主菜单保持紧凑；此处空间充裕，可直接点选全部列数，
  * 比步进器逐个切换更高效。点击选项即时生效且停留本页，点返回回到主菜单。
@@ -251,72 +263,85 @@ internal fun ColumnsPickerPage(
     onBack: () -> Unit,
     onSelect: (Int) -> Unit,
 ) {
+    val palette = rememberNiAdaptiveContentColors()
     val options = remember(maxColumns) {
         buildList {
             add(FileBrowserSettings.GRID_COLUMNS_AUTO)
             for (count in 2..maxColumns) add(count)
         }
     }
-    Column(modifier = Modifier.width(ColumnsPageWidth)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onBack,
-                )
-                .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = backContentDescription,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .size(18.dp),
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        NiGlassMenuSubPageHeader(
+            title = title,
+            backContentDescription = backContentDescription,
+            onBack = onBack,
+            palette = palette,
+        )
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             maxItemsInEachRow = 4,
         ) {
             options.forEach { value ->
-                val selected = value == current
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { onSelect(value) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = if (value == FileBrowserSettings.GRID_COLUMNS_AUTO) autoLabel else value.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                ColumnsCountChip(
+                    label = if (value == FileBrowserSettings.GRID_COLUMNS_AUTO) autoLabel else value.toString(),
+                    selected = value == current,
+                    palette = palette,
+                    onClick = { onSelect(value) },
+                )
             }
         }
+    }
+}
+
+/** 列数子页的选项胶囊：选中态主色填充，颜色切换走短缓动，按压轻微回弹。 */
+@Composable
+private fun ColumnsCountChip(
+    label: String,
+    selected: Boolean,
+    palette: NiAdaptiveContentColors,
+    onClick: () -> Unit,
+) {
+    val reduceMotion = LocalNiReduceMotion.current
+    val colorSpec: FiniteAnimationSpec<Color> =
+        if (reduceMotion) snap() else tween(MotionTokens.QUICK, easing = MotionTokens.easeStandard)
+    val background by animateColorAsState(
+        targetValue = if (selected) palette.accent else palette.metaBackground,
+        animationSpec = colorSpec,
+        label = "columnsChipBackground",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) palette.onAccent else palette.textSecondary,
+        animationSpec = colorSpec,
+        label = "columnsChipContent",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) palette.accent else palette.metaBorder,
+        animationSpec = colorSpec,
+        label = "columnsChipBorder",
+    )
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(background)
+            .border(0.5.dp, borderColor, shape)
+            .niPressable(
+                pressedScale = MotionTokens.SCALE_PRESS_MIN,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = contentColor,
+        )
     }
 }
 

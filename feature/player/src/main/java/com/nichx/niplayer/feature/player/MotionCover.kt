@@ -3,6 +3,7 @@ package com.nichx.niplayer.feature.player
 import android.content.Context
 import android.view.LayoutInflater
 import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -20,6 +21,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -38,6 +40,7 @@ private const val MOTION_COVER_CACHE_MAX_BYTES = 80L * 1024 * 1024
  *
  * `SimpleCache` 同一目录在一个进程内只能创建一个实例；缓存过小会自动按 LRU 淘汰。
  */
+@OptIn(UnstableApi::class)
 private object MotionCoverVideoCache {
     @Volatile
     private var instance: SimpleCache? = null
@@ -55,6 +58,7 @@ private object MotionCoverVideoCache {
 }
 
 /** 创建动态封面播放器：命中缓存优先，网络失败时回退直连（不阻塞播放）。 */
+@OptIn(UnstableApi::class)
 private fun createMotionCoverPlayer(context: Context): ExoPlayer {
     val builder = ExoPlayer.Builder(context)
     val cache = runCatching { MotionCoverVideoCache.get(context) }.getOrNull()
@@ -106,7 +110,12 @@ internal fun MotionCoverVideo(
             when (event) {
                 Lifecycle.Event.ON_START -> player.playWhenReady = true
                 Lifecycle.Event.ON_STOP -> player.playWhenReady = false
-                else -> Unit
+                Lifecycle.Event.ON_CREATE,
+                Lifecycle.Event.ON_RESUME,
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_DESTROY,
+                Lifecycle.Event.ON_ANY,
+                -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

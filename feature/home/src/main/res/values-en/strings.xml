@@ -8,6 +8,8 @@
     <string name="play_error_open_failed">Failed to open playback source</string>
     <string name="play_error_invalid_position">Invalid playback position</string>
     <string name="play_error_storage_unreachable">Storage source unreachable, cannot play</string>
+    <string name="play_error_cue_empty">The CUE file contains no tracks</string>
+    <string name="play_error_cue_no_audio">No audio file referenced by the CUE file was found</string>
 
     <!-- Play history filters (HistoryFilter.labelRes) -->
     <string name="history_filter_all">All</string>
@@ -317,6 +319,8 @@
     <string name="settings_lyric_provider_hint">Enable this source when searching online lyrics</string>
     <string name="player_auto_online_lyric">Auto-match online lyrics when no local lyrics exist</string>
     <string name="player_auto_online_lyric_desc">Uses only the enabled sources above, matches once per track and caches the result; turn off to keep manual search only</string>
+    <string name="player_lock_screen_lyric">Lock screen lyrics</string>
+    <string name="player_lock_screen_lyric_desc">Show the current lyric line (with translation) in a lock screen notification while playing; hides automatically when paused or stopped</string>
     <string name="player_lyric_widget_text_size">Lyric widget text size</string>
     <string name="player_lyric_widget_text_size_value">%1$d sp</string>
     <string name="player_lyric_widget_text_size_desc">Adjust the lyric text size in the home screen widget; tapping the widget opens the player</string>

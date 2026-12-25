@@ -6,6 +6,8 @@ import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
+import com.nichx.niplayer.common.media.EmbeddedAudioContainers
+import com.nichx.niplayer.common.media.EmbeddedId3
 import com.nichx.niplayer.storage.AbstractStorageFile
 import com.nichx.niplayer.storage.Storage
 import com.nichx.niplayer.storage.StorageFile
@@ -74,6 +76,14 @@ internal class AudioCoverExtractor(
         //    部分平台（如 MIUI）的 MediaMetadataRetriever 对 FLAC 内嵌封面直接失败
         //    （日志 getEmbeddedPicture failed），因此不能依赖平台 extractor。
         if (isFlac(first)) return extractFlacCover(first, storage, file, cacheFile)
+
+        // 1.5) AIFF / DSF / DFF：ID3 标签在容器块或文件尾部，按结构定位后直接解析 APIC，
+        //      不依赖平台 MediaMetadataRetriever 对这些冷门容器的支持。
+        EmbeddedAudioContainers.detect(first)?.let { kind ->
+            if (extractContainerId3Cover(first, kind, storage, file, cacheFile) == CoverOutcome.FOUND) {
+                return CoverOutcome.FOUND
+            }
+        }
 
         // 2) 其它格式：交给平台 retriever
         val firstOutcome = extractEmbeddedFromDataSource(byteArrayDataSource(first), cacheFile)
@@ -159,6 +169,104 @@ internal class AudioCoverExtractor(
     } catch (e: Exception) {
         Log.w(TAG, "header read failed (maxBytes=$maxBytes): ${e.message}")
         null
+    }
+
+    /** 从存储源指定偏移读取最多 [maxBytes] 字节；不支持随机读时回退顺序跳过。 */
+    private suspend fun readRange(storage: Storage, file: StorageFile, offset: Long, maxBytes: Int): ByteArray? {
+        return try {
+            val input = storage.openInputStream(file, offset) ?: run {
+                val raw = storage.openInputStream(file)
+                var remaining = offset
+                val buffer = ByteArray(8 * 1024)
+                while (remaining > 0) {
+                    val n = raw.skip(remaining)
+                    if (n > 0) {
+                        remaining -= n
+                    } else {
+                        val read = raw.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        if (read == -1) break
+                        remaining -= read
+                    }
+                }
+                raw
+            }
+            input.use { stream ->
+                val out = ByteArray(maxBytes)
+                var read = 0
+                while (read < maxBytes) {
+                    val n = stream.read(out, read, maxBytes - read)
+                    if (n == -1) break
+                    read += n
+                }
+                if (read <= 0) ByteArray(0) else out.copyOf(read)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "range read failed (offset=$offset, maxBytes=$maxBytes): ${e.message}")
+            null
+        }
+    }
+
+    /** 定位 AIFF / DFF 容器中的 ID3 块起点（块头之后）。 */
+    private suspend fun locateContainerId3(
+        first: ByteArray,
+        kind: EmbeddedAudioContainers.Kind,
+        storage: Storage,
+        file: StorageFile,
+    ): Long? = when (kind) {
+        EmbeddedAudioContainers.Kind.DSF ->
+            EmbeddedAudioContainers.dsfMetadataOffset(first).takeIf { it > 0L }
+        EmbeddedAudioContainers.Kind.AIFF ->
+            scanContainerChunks(storage, file, start = 12L, headerSize = 8, dff = false)
+        EmbeddedAudioContainers.Kind.DFF ->
+            scanContainerChunks(storage, file, start = 16L, headerSize = 12, dff = true)
+    }
+
+    private suspend fun scanContainerChunks(
+        storage: Storage,
+        file: StorageFile,
+        start: Long,
+        headerSize: Int,
+        dff: Boolean,
+    ): Long? {
+        var cursor = start
+        var rounds = 0
+        while (rounds++ < 64) {
+            if (file.length > 0 && cursor + headerSize > file.length) return null
+            val header = readRange(storage, file, cursor, headerSize) ?: return null
+            if (header.size < headerSize) return null
+            val chunk = if (dff) {
+                EmbeddedAudioContainers.dffChunk(header, 0)
+            } else {
+                EmbeddedAudioContainers.aiffChunk(header, 0)
+            } ?: return null
+            if (chunk.id == "ID3 ") return cursor + headerSize
+            val padded = chunk.size + (chunk.size and 1L)
+            if (padded < 0) return null
+            val next = cursor + headerSize + padded
+            if (next <= cursor) return null
+            cursor = next
+        }
+        return null
+    }
+
+    /** AIFF / DSF / DFF：定位并解析容器内 ID3 的 APIC 封面。 */
+    private suspend fun extractContainerId3Cover(
+        first: ByteArray,
+        kind: EmbeddedAudioContainers.Kind,
+        storage: Storage,
+        file: StorageFile,
+        cacheFile: File,
+    ): CoverOutcome {
+        val tagOffset = locateContainerId3(first, kind, storage, file) ?: return CoverOutcome.ABSENT
+        val header = readRange(storage, file, tagOffset, 10) ?: return CoverOutcome.FAILED
+        val total = EmbeddedId3.tagTotalSize(header) ?: return CoverOutcome.ABSENT
+        if (total <= 10 || total > MAX_METADATA_BYTES) return CoverOutcome.ABSENT
+        val tag = readRange(storage, file, tagOffset, total) ?: return CoverOutcome.FAILED
+        if (tag.size < total) return CoverOutcome.FAILED
+        val picture = EmbeddedId3.parseFirstApic(tag) ?: return CoverOutcome.ABSENT
+        return decodeAndWrite(picture, cacheFile)
     }
 
     private fun byteArrayDataSource(bytes: ByteArray): MediaDataSource = object : MediaDataSource() {

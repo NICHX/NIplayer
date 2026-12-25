@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -70,6 +71,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.DropdownMenuItem
 import com.nichx.niplayer.designsystem.components.NiGlassDropdownMenu
+import com.nichx.niplayer.designsystem.components.NiGlassMenuPage
 import com.nichx.niplayer.designsystem.theme.LocalNiWindowSizeClass
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -732,114 +734,124 @@ fun FileBrowserScreen(
                         NiGlassDropdownMenu(
                             expanded = showViewMenu,
                             onDismissRequest = {
+                                // 只关菜单、不复位子页：退场动画期间保持当前页内容稳定，
+                                // 下次打开时由触发按钮重置回根页（见上方 onClick）。
                                 showViewMenu = false
-                                viewMenuColumnsPage = false
                             },
                             anchorBounds = viewMenuAnchor,
                             // 列数/布局/子页就地变化时用 showOrUpdate 刷新菜单内容（保持展开、不闪烁）
                             contentVersion = gridColumns * 1000 + galleryColumns * 10 +
                                 galleryLayout.ordinal + if (viewMenuColumnsPage) 100_000 else 0,
                         ) {
-                            if (viewMenuColumnsPage) {
-                                // 下一级：列数选择子页（网格用 gridColumns，画廊用 galleryColumns 共用）
-                                val columnsOnGallery = viewMode == FileBrowserSettings.ViewMode.GALLERY
-                                ColumnsPickerPage(
-                                    title = stringResource(
-                                        if (columnsOnGallery) R.string.storage_file_view_gallery_columns
-                                        else R.string.storage_file_view_columns,
-                                    ),
-                                    backContentDescription = stringResource(R.string.storage_file_back),
-                                    autoLabel = stringResource(R.string.storage_file_view_columns_auto),
-                                    current = if (columnsOnGallery) galleryColumns else gridColumns,
-                                    maxColumns = if (columnsOnGallery) galleryMaxColumns else gridMaxColumns,
-                                    onBack = { viewMenuColumnsPage = false },
-                                    onSelect = { columns ->
-                                        if (columnsOnGallery) FileBrowserSettings.galleryColumns = columns
-                                        else FileBrowserSettings.gridColumns = columns
-                                    },
-                                )
-                            } else {
-                                ViewModeMenuItem(
-                                    label = stringResource(R.string.storage_file_view_list),
-                                    icon = Icons.AutoMirrored.Rounded.ViewList,
-                                    value = FileBrowserSettings.ViewMode.LIST,
-                                    current = viewMode,
-                                    onSelect = {
-                                        showViewMenu = false
-                                        viewMode = FileBrowserSettings.ViewMode.LIST
-                                        FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.LIST
-                                    },
-                                )
-                                ViewModeMenuItem(
-                                    label = stringResource(R.string.storage_file_view_grid),
-                                    icon = Icons.Rounded.GridView,
-                                    value = FileBrowserSettings.ViewMode.GRID,
-                                    current = viewMode,
-                                    onSelect = {
-                                        showViewMenu = false
-                                        viewMode = FileBrowserSettings.ViewMode.GRID
-                                        FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.GRID
-                                    },
-                                )
-                                ViewModeMenuItem(
-                                    label = stringResource(R.string.storage_file_view_gallery),
-                                    icon = Icons.Rounded.PhotoLibrary,
-                                    value = FileBrowserSettings.ViewMode.GALLERY,
-                                    current = viewMode,
-                                    onSelect = {
-                                        showViewMenu = false
-                                        viewMode = FileBrowserSettings.ViewMode.GALLERY
-                                        FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.GALLERY
-                                    },
-                                )
-                                if (ExperimentalSettings.flatListViewEnabled) {
-                                    ViewModeMenuItem(
-                                        label = stringResource(R.string.storage_file_view_flat_list),
-                                        icon = Icons.Rounded.AccountTree,
-                                        value = FileBrowserSettings.ViewMode.FLAT_LIST,
-                                        current = viewMode,
-                                        onSelect = {
-                                            showViewMenu = false
-                                            viewMode = FileBrowserSettings.ViewMode.FLAT_LIST
-                                            FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.FLAT_LIST
+                            // 根页 ↔ 列数子页：方向性横移 + 淡入淡出 + 尺寸过渡；
+                            // 列数子页沿用根页宽度，切页时面板宽度不跳变。
+                            NiGlassMenuPage(
+                                page = viewMenuColumnsPage,
+                                depthOf = { if (it) 1 else 0 },
+                            ) { onColumnsPage ->
+                                if (onColumnsPage) {
+                                    // 下一级：列数选择子页（网格用 gridColumns，画廊用 galleryColumns 共用）
+                                    val columnsOnGallery = viewMode == FileBrowserSettings.ViewMode.GALLERY
+                                    ColumnsPickerPage(
+                                        title = stringResource(
+                                            if (columnsOnGallery) R.string.storage_file_view_gallery_columns
+                                            else R.string.storage_file_view_columns,
+                                        ),
+                                        backContentDescription = stringResource(R.string.storage_file_back),
+                                        autoLabel = stringResource(R.string.storage_file_view_columns_auto),
+                                        current = if (columnsOnGallery) galleryColumns else gridColumns,
+                                        maxColumns = if (columnsOnGallery) galleryMaxColumns else gridMaxColumns,
+                                        onBack = { viewMenuColumnsPage = false },
+                                        onSelect = { columns ->
+                                            if (columnsOnGallery) FileBrowserSettings.galleryColumns = columns
+                                            else FileBrowserSettings.gridColumns = columns
                                         },
                                     )
-                                }
-                                // 仅网格视图暴露列数入口；自适应为默认，手动列数按宽度类收窄上限
-                                if (viewMode == FileBrowserSettings.ViewMode.GRID) {
-                                    HorizontalDivider()
-                                    ColumnsEntryMenuItem(
-                                        label = stringResource(R.string.storage_file_view_columns),
-                                        value = if (gridColumns == FileBrowserSettings.GRID_COLUMNS_AUTO) {
-                                            stringResource(R.string.storage_file_view_columns_auto)
-                                        } else {
-                                            gridColumns.toString()
-                                        },
-                                        onClick = { viewMenuColumnsPage = true },
-                                    )
-                                }
-                                // 画廊视图：布局（方形/瀑布流）+ 画廊列数入口（方形与瀑布流共用列数）
-                                if (viewMode == FileBrowserSettings.ViewMode.GALLERY) {
-                                    HorizontalDivider()
-                                    // 瀑布流为实验性功能（默认关闭），开启后才显示布局切换
-                                    if (ExperimentalSettings.waterfallGalleryEnabled) {
-                                        GalleryLayoutMenuItem(
-                                            label = stringResource(R.string.storage_file_gallery_layout),
-                                            squareLabel = stringResource(R.string.storage_file_gallery_layout_square),
-                                            waterfallLabel = stringResource(R.string.storage_file_gallery_layout_waterfall),
-                                            current = galleryLayout,
-                                            onSelect = { layout -> FileBrowserSettings.galleryLayout = layout },
+                                } else {
+                                    Column(modifier = Modifier.widthIn(min = ColumnsMenuMinWidth)) {
+                                        ViewModeMenuItem(
+                                            label = stringResource(R.string.storage_file_view_list),
+                                            icon = Icons.AutoMirrored.Rounded.ViewList,
+                                            value = FileBrowserSettings.ViewMode.LIST,
+                                            current = viewMode,
+                                            onSelect = {
+                                                showViewMenu = false
+                                                viewMode = FileBrowserSettings.ViewMode.LIST
+                                                FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.LIST
+                                            },
                                         )
+                                        ViewModeMenuItem(
+                                            label = stringResource(R.string.storage_file_view_grid),
+                                            icon = Icons.Rounded.GridView,
+                                            value = FileBrowserSettings.ViewMode.GRID,
+                                            current = viewMode,
+                                            onSelect = {
+                                                showViewMenu = false
+                                                viewMode = FileBrowserSettings.ViewMode.GRID
+                                                FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.GRID
+                                            },
+                                        )
+                                        ViewModeMenuItem(
+                                            label = stringResource(R.string.storage_file_view_gallery),
+                                            icon = Icons.Rounded.PhotoLibrary,
+                                            value = FileBrowserSettings.ViewMode.GALLERY,
+                                            current = viewMode,
+                                            onSelect = {
+                                                showViewMenu = false
+                                                viewMode = FileBrowserSettings.ViewMode.GALLERY
+                                                FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.GALLERY
+                                            },
+                                        )
+                                        if (ExperimentalSettings.flatListViewEnabled) {
+                                            ViewModeMenuItem(
+                                                label = stringResource(R.string.storage_file_view_flat_list),
+                                                icon = Icons.Rounded.AccountTree,
+                                                value = FileBrowserSettings.ViewMode.FLAT_LIST,
+                                                current = viewMode,
+                                                onSelect = {
+                                                    showViewMenu = false
+                                                    viewMode = FileBrowserSettings.ViewMode.FLAT_LIST
+                                                    FileBrowserSettings.viewMode = FileBrowserSettings.ViewMode.FLAT_LIST
+                                                },
+                                            )
+                                        }
+                                        // 仅网格视图暴露列数入口；自适应为默认，手动列数按宽度类收窄上限
+                                        if (viewMode == FileBrowserSettings.ViewMode.GRID) {
+                                            HorizontalDivider()
+                                            ColumnsEntryMenuItem(
+                                                label = stringResource(R.string.storage_file_view_columns),
+                                                value = if (gridColumns == FileBrowserSettings.GRID_COLUMNS_AUTO) {
+                                                    stringResource(R.string.storage_file_view_columns_auto)
+                                                } else {
+                                                    gridColumns.toString()
+                                                },
+                                                onClick = { viewMenuColumnsPage = true },
+                                            )
+                                        }
+                                        // 画廊视图：布局（方形/瀑布流）+ 画廊列数入口（方形与瀑布流共用列数）
+                                        if (viewMode == FileBrowserSettings.ViewMode.GALLERY) {
+                                            HorizontalDivider()
+                                            // 瀑布流为实验性功能（默认关闭），开启后才显示布局切换
+                                            if (ExperimentalSettings.waterfallGalleryEnabled) {
+                                                GalleryLayoutMenuItem(
+                                                    label = stringResource(R.string.storage_file_gallery_layout),
+                                                    squareLabel = stringResource(R.string.storage_file_gallery_layout_square),
+                                                    waterfallLabel = stringResource(R.string.storage_file_gallery_layout_waterfall),
+                                                    current = galleryLayout,
+                                                    onSelect = { layout -> FileBrowserSettings.galleryLayout = layout },
+                                                )
+                                            }
+                                            ColumnsEntryMenuItem(
+                                                label = stringResource(R.string.storage_file_view_gallery_columns),
+                                                value = if (galleryColumns == FileBrowserSettings.GRID_COLUMNS_AUTO) {
+                                                    stringResource(R.string.storage_file_view_columns_auto)
+                                                } else {
+                                                    galleryColumns.toString()
+                                                },
+                                                onClick = { viewMenuColumnsPage = true },
+                                            )
+                                        }
                                     }
-                                    ColumnsEntryMenuItem(
-                                        label = stringResource(R.string.storage_file_view_gallery_columns),
-                                        value = if (galleryColumns == FileBrowserSettings.GRID_COLUMNS_AUTO) {
-                                            stringResource(R.string.storage_file_view_columns_auto)
-                                        } else {
-                                            galleryColumns.toString()
-                                        },
-                                        onClick = { viewMenuColumnsPage = true },
-                                    )
                                 }
                             }
                         }

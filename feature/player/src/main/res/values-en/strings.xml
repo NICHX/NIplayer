@@ -214,6 +214,9 @@
     <string name="player_notification_playing">Playing</string>
     <string name="player_notification_channel">Music playback</string>
     <string name="player_notification_channel_desc">Music playback controls</string>
+    <string name="lock_screen_lyric_channel">Lock screen lyrics</string>
+    <string name="lock_screen_lyric_channel_desc">Show the current lyric line in a lock screen notification</string>
+    <string name="lock_screen_lyric_waiting">Waiting for lyrics…</string>
     <string name="player_video_bg_playing">Playing in background</string>
     <string name="player_video_bg_channel">Video background playback</string>
     <string name="player_video_bg_channel_desc">Video background playback controls</string>
@@ -291,6 +294,9 @@
     <string name="player_lyric_embedded_not_found">No embedded lyrics in this file</string>
     <string name="player_lyric_search_online">Search lyrics online</string>
     <string name="player_lyric_search_title">Search lyrics</string>
+    <string name="player_metadata_match_title">Metadata match</string>
+    <string name="player_metadata_match_subtitle">Match lyrics and artwork for “%1$s”</string>
+    <string name="player_metadata_tab_lyrics">Lyrics</string>
     <string name="player_lyric_search_subtitle">Choose lyrics for “%1$s”</string>
     <string name="player_lyric_search_placeholder">Enter song or artist</string>
     <string name="player_lyric_search_action">Search</string>

@@ -8,6 +8,8 @@
     <string name="play_error_open_failed">无法打开播放源</string>
     <string name="play_error_invalid_position">播放位置无效</string>
     <string name="play_error_storage_unreachable">存储源不可达，无法播放</string>
+    <string name="play_error_cue_empty">CUE 文件未包含曲目信息</string>
+    <string name="play_error_cue_no_audio">未找到 CUE 引用的音频文件</string>
 
     <!-- 播放历史筛选（HistoryFilter.labelRes） -->
     <string name="history_filter_all">全部</string>
@@ -317,6 +319,8 @@
     <string name="settings_lyric_provider_hint">搜索在线歌词时启用此来源</string>
     <string name="player_auto_online_lyric">无本地歌词时自动匹配在线歌词</string>
     <string name="player_auto_online_lyric_desc">仅使用上方启用的来源，每首歌自动匹配一次并缓存；关闭后只保留手动搜索</string>
+    <string name="player_lock_screen_lyric">锁屏歌词</string>
+    <string name="player_lock_screen_lyric_desc">播放时在锁屏通知卡片中显示当前歌词行（含译文）；暂停或停止播放时自动收起</string>
     <string name="player_lyric_widget_text_size">桌面歌词小组件字号</string>
     <string name="player_lyric_widget_text_size_value">%1$d sp</string>
     <string name="player_lyric_widget_text_size_desc">调整桌面歌词小组件正文字号；点击小组件可跳转到播放器</string>

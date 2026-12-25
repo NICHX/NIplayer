@@ -1121,13 +1121,17 @@ class PlayerViewModel @Inject constructor(
 
         // 按请求类型过滤播放列表，避免上一会话残留的异构列表混入本次播放
         if (_playlist.value.isNotEmpty()) {
+            val oldItem = _playlist.value.getOrNull(_currentIndex.value)
             val typeFilter: (PlaylistItem) -> Boolean =
                 if (request.isAudio) { item -> isAudioFile(item.fileName) }
                 else { item -> !isAudioFile(item.fileName) }
             val filtered = _playlist.value.filter(typeFilter)
             if (filtered.isNotEmpty()) {
-                val oldPath = _playlist.value.getOrNull(_currentIndex.value)?.filePath
-                _currentIndex.value = filtered.indexOfFirst { it.filePath == oldPath }.takeIf { it >= 0 } ?: 0
+                _currentIndex.value = filtered.indexOfFirst { item ->
+                    oldItem != null &&
+                        item.filePath == oldItem.filePath &&
+                        item.clipStartMs == oldItem.clipStartMs
+                }.takeIf { it >= 0 } ?: 0
             } else {
                 _currentIndex.value = -1
             }
@@ -1149,11 +1153,13 @@ class PlayerViewModel @Inject constructor(
                 source = request.source,
                 title = request.title,
                 coverPath = null,
-                artist = request.title,
+                artist = request.artist?.takeIf { it.isNotBlank() } ?: request.title,
                 startPositionMs = request.startPositionMs,
                 playlist = _playlist.value,
                 startIndex = _currentIndex.value,
                 history = request.history,
+                clipStartMs = request.clipStartMs,
+                clipEndMs = request.clipEndMs,
             )
             // 封面/歌词提取与加载已下沉 AudioPlaybackManager（play 内部异步触发）
             registerAudioCallbacks()
@@ -1270,7 +1276,7 @@ class PlayerViewModel @Inject constructor(
         isAudioPlayback = true
         _playlist.value = mgrPlaylist
         _currentIndex.value = mgrIndex
-        _title.value = item.fileName
+        _title.value = item.titleForDisplay
         currentHistory = audioPlaybackManager.currentHistory
         registerAudioCallbacks()
         // 恢复路径不触发 onTrackChanged（无切歌）；封面/歌词均由 Manager 自管，
@@ -1440,7 +1446,7 @@ class PlayerViewModel @Inject constructor(
         val item = list[index]
 
         if (isAudioFile(item.fileName)) {
-            _title.value = item.fileName
+            _title.value = item.titleForDisplay
             viewModelScope.launch { audioPlaybackManager.switchToIndex(index) }
             return
         }

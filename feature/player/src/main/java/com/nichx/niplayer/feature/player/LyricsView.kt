@@ -1,12 +1,7 @@
 package com.nichx.niplayer.feature.player
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -45,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -58,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import com.nichx.niplayer.designsystem.theme.MotionTokens
 import com.nichx.niplayer.feature.player.theme.LyricsTheme
 import com.nichx.niplayer.feature.player.theme.VinylLyrics
@@ -87,6 +80,21 @@ private const val LYRIC_SUNG_ALPHA = 0.94f
 
 /** 译文行不透明度相对主歌词行 alpha 的比例（比主歌词更淡）。 */
 private const val TRANSLATION_ALPHA_RATIO = 0.72f
+
+/** 歌词文字避免纯白 / 纯黑：使用略带暖灰的柔和墨色。 */
+private val SoftLyricWhite = Color(0xFFEDEDEF)
+private val SoftLyricBlack = Color(0xFF2E2E31)
+
+/** 把纯白/纯黑（或接近纯色）的歌词色收柔到离线灰，其它颜色保持原样。 */
+private fun softenLyricInk(color: Color): Color {
+    val maxChannel = maxOf(color.red, color.green, color.blue)
+    val minChannel = minOf(color.red, color.green, color.blue)
+    return when {
+        minChannel > 0.9f -> SoftLyricWhite
+        maxChannel < 0.12f -> SoftLyricBlack
+        else -> color
+    }
+}
 
 /** 译文行与主歌词之间的竖向间距。 */
 private val TRANSLATION_TOP_GAP = 4.dp
@@ -549,7 +557,6 @@ private fun LyricRowItem(
     interludeBefore: InterludeSpan?,
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val density = LocalDensity.current
 
     // 焦点进度：当前句 → 1，其它 → 0；平滑过渡，交接时不闪断
     val focus by animateFloatAsState(
@@ -586,14 +593,16 @@ private fun LyricRowItem(
     val idleFontRatio = theme.idleFontRatio
     val letterSpacing = theme.letterSpacing
 
+    // 歌词文字不直接使用纯白/纯黑：统一收敛到柔和离线灰（各主题仍保留自身强调色）
+    val softenedWhite = softenLyricInk(whiteTextColor)
     // whiteText 主题（Apple）整体降低一点文字色深/不透明度
     val effectiveWhite = if (theme.whiteText) {
-        whiteTextColor.copy(alpha = whiteTextColor.alpha * theme.textAlpha)
+        softenedWhite.copy(alpha = softenedWhite.alpha * theme.textAlpha)
     } else {
-        whiteTextColor
+        softenedWhite
     }
     val highlightColor = if (theme.whiteText) effectiveWhite else accentColor
-    val normalColor = if (theme.whiteText) effectiveWhite else onSurface
+    val normalColor = if (theme.whiteText) effectiveWhite else softenLyricInk(onSurface)
 
     // 逐字铺色：当前句按「已唱到多少」的比例，把上层文字裁切出已唱的部分（见 perCharSung）。
     // 所有主题、所有歌词格式共用这一套 —— 有逐字时间戳的精确到词，普通 LRC 按行时长估算。
@@ -630,7 +639,7 @@ private fun LyricRowItem(
                 span = interludeBefore,
                 positionMs = positionMs,
                 lineHeight = lineHeight,
-                dotColor = if (theme.whiteText) effectiveWhite else Color.White,
+                dotColor = if (theme.whiteText) effectiveWhite else SoftLyricWhite,
             )
         }
         Column(
@@ -814,7 +823,7 @@ private fun InterludeDots(
     span: InterludeSpan,
     positionMs: State<Long>,
     lineHeight: Dp,
-    dotColor: Color = Color.White,
+    dotColor: Color = SoftLyricWhite,
 ) {
     val reduced = LocalNiReduceMotion.current
     val density = LocalDensity.current

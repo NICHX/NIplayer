@@ -291,7 +291,7 @@ internal fun SearchBadge(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(if (highlight) palette.accent.copy(alpha = 0.18f) else palette.metaBackground)
+            .background(Color.Transparent)
             .border(0.5.dp, if (highlight) palette.accent.copy(alpha = 0.45f) else palette.metaBorder, shape)
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {

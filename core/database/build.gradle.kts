@@ -4,6 +4,20 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+// Robolectric 运行时默认会向 Maven Central 在线拉取 android-all-instrumented（约 240MB）；
+// CI 出口偶发拉取失败会让迁移测试在类初始化阶段直接失败。
+// 改由 Gradle 依赖解析（走与其余依赖相同的仓库/缓存），测试前复制进本地 Maven 布局目录，
+// 再通过 maven.repo.local 让 Robolectric 直接命中，不再运行时联网下载。
+val robolectricAndroidAllVersion = "17-robolectric-15733970-i7"
+val robolectricAndroidAll by configurations.creating
+val robolectricLocalRepo = layout.buildDirectory.dir(
+    "robolectric-m2/org/robolectric/android-all-instrumented/$robolectricAndroidAllVersion",
+)
+val syncRobolectricAndroidAll = tasks.register<Sync>("syncRobolectricAndroidAll") {
+    from(robolectricAndroidAll)
+    into(robolectricLocalRepo)
+}
+
 android {
     namespace = "com.nichx.niplayer.database"
     compileSdk = 37
@@ -36,6 +50,11 @@ android {
             // JDK 17 的模块封装默认拒绝，必须显式开放。少了这一段，所有 Robolectric 用例
             // 都会在 AndroidTestEnvironment.setUpApplicationState 阶段抛 IllegalAccessException。
             all {
+                it.dependsOn(syncRobolectricAndroidAll)
+                it.systemProperty(
+                    "maven.repo.local",
+                    layout.buildDirectory.dir("robolectric-m2").get().asFile.absolutePath,
+                )
                 it.jvmArgs(
                     "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -90,4 +109,5 @@ dependencies {
     // Room 迁移的数据库级验证（E3）：MigrationTestHelper 在真实 SQLite 上跑迁移并校验 schema
     testImplementation(libs.room.testing)
     testImplementation(libs.robolectric)
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:$robolectricAndroidAllVersion")
 }

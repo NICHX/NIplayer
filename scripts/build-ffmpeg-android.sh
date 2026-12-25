@@ -46,12 +46,12 @@ EXPECT_AVFORMAT_MICRO=102
 
 # ---- 组件清单 ----
 # 解码器：保留原有（音频软解 + h264/hevc），并补齐常见视频编码（含 RealVideo，rmvb 用 rv40）。
-DECODERS="aac,mp3,ac3,eac3,truehd,dca,vorbis,opus,amrnb,amrwb,flac,alac,pcm_mulaw,pcm_alaw,h264,hevc,av1,vp9,vp8,mpeg2video,mpeg1video,mpeg4,vc1,rv40,rv30,rv20,rv10"
+DECODERS="aac,mp3,ac3,eac3,truehd,dca,vorbis,opus,amrnb,amrwb,flac,alac,ape,pcm_mulaw,pcm_alaw,h264,hevc,av1,vp9,vp8,mpeg2video,mpeg1video,mpeg4,vc1,rv40,rv30,rv20,rv10"
 # 解析器：与解码器配套（RealVideo 无需独立 parser，由 demuxer 直接喂完整包）。
 PARSERS="aac,ac3,dca,mpegaudio,flac,opus,vorbis,h264,hevc,av1,vp9,mpeg4video,mpegvideo"
 # 解封装：matroska 覆盖 mkv/webm；mov 覆盖 mp4/m4v/3gp；mpegts 覆盖 ts/m2ts；mpegps 覆盖 mpg/vob；
 #         rm 覆盖 rm/rmvb；其余覆盖常见容器。
-DEMUXERS="matroska,mov,mpegts,mpegps,avi,flv,asf,ogg,rm,mp3,wav,aac,flac"
+DEMUXERS="matroska,mov,mpegts,mpegps,avi,flv,asf,ogg,rm,mp3,wav,aac,flac,ape"
 
 build_abi() {
   local abi="$1" arch="$2" cpu="$3" cc="$4" cxx="$5" want_neon="$6"

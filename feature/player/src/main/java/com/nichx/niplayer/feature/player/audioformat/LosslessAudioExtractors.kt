@@ -19,15 +19,261 @@ import androidx.media3.common.ParserException
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** 自定义音频 Extractor 工厂：在默认 Media3 提取器之前加入 AIFF / DSF / DFF。 */
+/** 自定义音频 Extractor 工厂：在默认 Media3 提取器之前加入 AIFF / DSF / DFF / APE。 */
 @OptIn(UnstableApi::class)
 class LosslessAudioExtractorsFactory : ExtractorsFactory {
     private val defaults = DefaultExtractorsFactory()
     override fun createExtractors(): Array<Extractor> =
-        arrayOf(AiffExtractor(), DsdExtractor(), UnsupportedLosslessExtractor()) + defaults.createExtractors()
+        arrayOf(AiffExtractor(), DsdExtractor(), ApeExtractor(), UnsupportedLosslessExtractor()) +
+            defaults.createExtractors()
 }
 
-/** 识别 APE / CUE 等暂不支持的封装，给出明确错误而非模糊的“未识别格式”。 */
+/**
+ * APE（Monkey's Audio）提取器：解析 APE 3.98+ 文件头与帧表，按帧输出给 FFmpeg `ape` 解码器。
+ *
+ * 帧数据格式需与 FFmpeg 的 APE 解封装保持一致：每个包前加 8 字节头
+ * （LE32 本帧块数 + LE32 对齐跳过字节数），随后是帧压缩数据。解码器负责实际熵解码。
+ */
+@OptIn(UnstableApi::class)
+class ApeExtractor : Extractor {
+
+    private lateinit var output: ExtractorOutput
+    private lateinit var trackOutput: TrackOutput
+    private var state = STATE_HEADER
+    private var fileVersion = 0
+    private var compressionLevel = 0
+    private var formatFlags = 0
+    private var blocksPerFrame = 0
+    private var finalFrameBlocks = 0
+    private var totalFrames = 0
+    private var bitsPerSample = 0
+    private var channels = 0
+    private var sampleRate = 0
+    private var framePositions = LongArray(0)
+    private var frameSizes = LongArray(0)
+    private var currentFrame = 0
+
+    override fun init(output: ExtractorOutput) {
+        this.output = output
+        state = STATE_HEADER
+        currentFrame = 0
+    }
+
+    override fun sniff(input: ExtractorInput): Boolean {
+        val header = ByteArray(4)
+        if (!input.peekFully(header, 0, 4, true)) return false
+        return ExtractorBytes.ascii(header, 0, 4) == "MAC "
+    }
+
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
+        if (state == STATE_HEADER) parseHeader(input)
+        if (state != STATE_DATA) return Extractor.RESULT_END_OF_INPUT
+        if (currentFrame >= totalFrames) return Extractor.RESULT_END_OF_INPUT
+        val frameIndex = currentFrame
+        val framePos = framePositions[frameIndex]
+        val frameSize = frameSizes[frameIndex]
+        if (frameSize <= 0L || frameSize > MAX_FRAME_BYTES) {
+            currentFrame++
+            return Extractor.RESULT_CONTINUE
+        }
+        if (input.position < framePos) {
+            input.skipFully((framePos - input.position).toInt())
+        }
+        val skip = ((framePos - framePositions[0]) and 3L).toInt()
+        val nblocks = if (frameIndex == totalFrames - 1) finalFrameBlocks else blocksPerFrame
+        val payloadSize = frameSize.toInt()
+        val bodySize = ((payloadSize + skip + 3) / 4) * 4
+        val packet = ByteArray(8 + bodySize)
+        writeLe32(packet, 0, nblocks)
+        writeLe32(packet, 4, skip)
+        var readRemaining = payloadSize
+        var cursor = 8 + skip
+        // 读取本帧原始字节（按顺序读取；帧表位置通常连续，若存在空洞已在上方跳过）
+        while (readRemaining > 0) {
+            val read = input.read(packet, cursor, readRemaining)
+            if (read == -1) {
+                currentFrame = totalFrames
+                return Extractor.RESULT_END_OF_INPUT
+            }
+            cursor += read
+            readRemaining -= read
+        }
+        // 尾部补齐到 4 字节倍数（FFmpeg 解码器按 32 位字反转）
+        val timeUs = frameStartTimeUs(frameIndex)
+        val data = ParsableByteArray(packet)
+        trackOutput.sampleData(data, packet.size)
+        trackOutput.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, packet.size, 0, null)
+        currentFrame++
+        return Extractor.RESULT_CONTINUE
+    }
+
+    private fun parseHeader(input: ExtractorInput) {
+        val descriptor = ByteArray(52)
+        input.readFully(descriptor, 0, 52, true)
+        if (ExtractorBytes.ascii(descriptor, 0, 4) != "MAC ") {
+            throw ParserException.createForMalformedContainer("不是有效的 APE 文件", null)
+        }
+        fileVersion = ExtractorBytes.u16(descriptor, 4)
+        if (fileVersion < 3980) {
+            throw ParserException.createForMalformedContainer(
+                "旧版 APE（版本 $fileVersion）暂不支持，请使用 3.98+ 编码的文件",
+                null,
+            )
+        }
+        val descriptorLength = ExtractorBytes.le32(descriptor, 8)
+        val headerLength = ExtractorBytes.le32(descriptor, 12)
+        val seekTableLength = ExtractorBytes.le32(descriptor, 16)
+        val wavHeaderLength = ExtractorBytes.le32(descriptor, 20)
+        val wavTailLength = ExtractorBytes.le32(descriptor, 32)
+        val extraDescriptor = (descriptorLength - 52L).coerceAtLeast(0L)
+        if (extraDescriptor > MAX_SKIP_BYTES) {
+            throw ParserException.createForMalformedContainer("APE 头部信息异常", null)
+        }
+        if (extraDescriptor > 0) input.skipFully(extraDescriptor.toInt())
+
+        val header = ByteArray(24)
+        input.readFully(header, 0, 24, true)
+        compressionLevel = ExtractorBytes.u16(header, 0)
+        formatFlags = ExtractorBytes.u16(header, 2)
+        blocksPerFrame = ExtractorBytes.le32(header, 4).toInt()
+        finalFrameBlocks = ExtractorBytes.le32(header, 8).toInt()
+        totalFrames = ExtractorBytes.le32(header, 12).toInt()
+        bitsPerSample = ExtractorBytes.u16(header, 16)
+        channels = ExtractorBytes.u16(header, 18)
+        sampleRate = ExtractorBytes.le32(header, 20).toInt()
+
+        if (compressionLevel <= 0 || compressionLevel % 1000 != 0 ||
+            blocksPerFrame <= 0 || finalFrameBlocks <= 0 || totalFrames <= 0 ||
+            channels !in 1..2 || bitsPerSample !in intArrayOf(8, 16, 24) || sampleRate <= 0
+        ) {
+            throw ParserException.createForMalformedContainer("APE 头信息不完整", null)
+        }
+        if (seekTableLength < totalFrames.toLong() * 4L) {
+            throw ParserException.createForMalformedContainer("APE 帧表不完整", null)
+        }
+        if (totalFrames > MAX_FRAMES) {
+            throw ParserException.createForMalformedContainer("APE 帧数异常: $totalFrames", null)
+        }
+
+        val firstFramePos = descriptorLength + headerLength + seekTableLength + wavHeaderLength
+        val seekTableBytes = totalFrames * 4
+        val seekBytes = ByteArray(seekTableBytes)
+        input.readFully(seekBytes, 0, seekTableBytes, true)
+        val restSeek = seekTableLength - seekTableBytes
+        if (restSeek > MAX_SKIP_BYTES) {
+            throw ParserException.createForMalformedContainer("APE 帧表异常", null)
+        }
+        if (restSeek > 0) input.skipFully(restSeek.toInt())
+        if (wavHeaderLength > MAX_SKIP_BYTES) {
+            throw ParserException.createForMalformedContainer("APE 头部信息异常", null)
+        }
+        if (wavHeaderLength > 0) input.skipFully(wavHeaderLength.toInt())
+        if (input.position < firstFramePos) {
+            input.skipFully((firstFramePos - input.position).toInt())
+        }
+
+        framePositions = LongArray(totalFrames)
+        frameSizes = LongArray(totalFrames)
+        // 以实际读取到的数据起点为准（与 firstFramePos 理论值一致）
+        val actualFirstFrame = input.position
+        framePositions[0] = actualFirstFrame
+        for (i in 1 until totalFrames) {
+            framePositions[i] = ExtractorBytes.le32(seekBytes, i * 4)
+            if (framePositions[i] <= framePositions[i - 1]) {
+                throw ParserException.createForMalformedContainer("APE 帧表顺序异常", null)
+            }
+        }
+        for (i in 0 until totalFrames - 1) {
+            frameSizes[i] = framePositions[i + 1] - framePositions[i]
+        }
+        val fileLength = input.length
+        var lastSize = if (fileLength > 0) {
+            var size = fileLength - framePositions[totalFrames - 1] - wavTailLength
+            size -= size and 3L
+            size
+        } else {
+            0L
+        }
+        if (lastSize <= 0L) lastSize = finalFrameBlocks.toLong() * 8L
+        frameSizes[totalFrames - 1] = lastSize
+
+        val extra = ByteArray(6)
+        writeLe16(extra, 0, fileVersion)
+        writeLe16(extra, 2, compressionLevel)
+        writeLe16(extra, 4, formatFlags)
+        val pcmEncoding = when (bitsPerSample) {
+            8 -> C.ENCODING_PCM_8BIT
+            16 -> C.ENCODING_PCM_16BIT
+            24 -> C.ENCODING_PCM_24BIT
+            else -> C.ENCODING_PCM_32BIT
+        }
+        val format = Format.Builder()
+            .setContainerMimeType("audio/ape")
+            .setSampleMimeType(MIME_TYPE_APE)
+            .setPcmEncoding(pcmEncoding)
+            .setChannelCount(channels)
+            .setSampleRate(sampleRate)
+            .setInitializationData(listOf(extra))
+            .setMaxInputSize(MAX_FRAME_BYTES)
+            .build()
+        trackOutput = output.track(0, C.TRACK_TYPE_AUDIO)
+        trackOutput.format(format)
+        val totalSamples = (totalFrames - 1).toLong() * blocksPerFrame + finalFrameBlocks
+        val durationUs = totalSamples * 1_000_000L / sampleRate
+        output.seekMap(ApeSeekMap(durationUs))
+        trackOutput.durationUs(durationUs)
+        output.endTracks()
+        state = STATE_DATA
+        currentFrame = 0
+    }
+
+    override fun seek(position: Long, timeUs: Long) {
+        if (state != STATE_DATA) return
+        val targetSample = timeUs.coerceAtLeast(0L) * sampleRate / 1_000_000L
+        currentFrame = (targetSample / blocksPerFrame).toInt().coerceIn(0, totalFrames - 1)
+    }
+
+    override fun release() = Unit
+
+    private fun frameStartTimeUs(frameIndex: Int): Long =
+        frameIndex.toLong() * blocksPerFrame * 1_000_000L / sampleRate
+
+    private inner class ApeSeekMap(private val durationUs: Long) : SeekMap {
+        override fun isSeekable(): Boolean = true
+        override fun getDurationUs(): Long = durationUs
+        override fun getSeekPoints(timeUs: Long): SeekMap.SeekPoints {
+            val clamped = timeUs.coerceIn(0L, durationUs.coerceAtLeast(0L))
+            val targetSample = clamped * sampleRate / 1_000_000L
+            val frame = (targetSample / blocksPerFrame).toInt().coerceIn(0, totalFrames - 1)
+            val frameTimeUs = frameStartTimeUs(frame)
+            val pos = framePositions[frame]
+            return SeekMap.SeekPoints(SeekPoint(pos, frameTimeUs))
+        }
+    }
+
+    private fun writeLe16(target: ByteArray, offset: Int, value: Int) {
+        target[offset] = (value and 0xFF).toByte()
+        target[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun writeLe32(target: ByteArray, offset: Int, value: Int) {
+        target[offset] = (value and 0xFF).toByte()
+        target[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        target[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        target[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    companion object {
+        const val MIME_TYPE_APE = "audio/x-ape"
+        private const val STATE_HEADER = 0
+        private const val STATE_DATA = 1
+        private const val MAX_FRAME_BYTES = 8 * 1024 * 1024
+        private const val MAX_SKIP_BYTES = 16 * 1024 * 1024
+        private const val MAX_FRAMES = 200_000
+    }
+}
+
+/** 识别 CUE / ISO 等暂不支持的封装，给出明确错误而非模糊的“未识别格式”。 */
 @OptIn(UnstableApi::class)
 class UnsupportedLosslessExtractor : Extractor {
     private var reason: String? = null

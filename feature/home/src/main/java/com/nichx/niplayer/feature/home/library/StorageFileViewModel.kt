@@ -33,6 +33,7 @@ import com.nichx.niplayer.player.kernel.MediaSourceBuilder
 import com.nichx.niplayer.player.kernel.PlaybackRequest
 import com.nichx.niplayer.player.kernel.PlaylistItem
 import com.nichx.niplayer.player.kernel.PlaylistSnapshot
+import com.nichx.niplayer.player.kernel.audio.format.CueParser
 import com.nichx.niplayer.player.kernel.isAudioFile
 import com.nichx.niplayer.storage.AbstractStorageFile
 import com.nichx.niplayer.storage.Storage
@@ -97,6 +98,9 @@ private const val VERDICT_MAX_DEPTH = 8
 
 /** 无媒体文件夹判定的并发列目录上限。 */
 private const val VERDICT_SCAN_CONCURRENCY = 4
+
+/** CUE 文本最大读取字节数（分轨表通常只有几 KB，限制上限避免异常文件占内存）。 */
+private const val MAX_CUE_BYTES = 1024 * 1024
 
 /**
  * 文件浏览页 ViewModel。
@@ -2075,6 +2079,11 @@ class StorageFileViewModel @Inject constructor(
         val library = currentLibrary ?: return
         viewModelScope.launch {
             try {
+                // CUE 分轨文件：解析轨道列表，按索引展开为可裁剪播放的播放列表
+                if (isCueFile(file.name)) {
+                    startCuePlayback(s, library, file)
+                    return@launch
+                }
                 val uniqueKey = "${library.id}:${file.path}"
                 // W-N7 修复：传入 uniqueKey 作为 mediaId，与播放历史 uniqueKey 一致。
                 // ownsStorage=false：`s` 是本 ViewModel 的长期字段（列目录/上传/重命名都用它），
@@ -2150,6 +2159,129 @@ class StorageFileViewModel @Inject constructor(
         }
     }
 
+    private fun isCueFile(name: String): Boolean = name.endsWith(".cue", ignoreCase = true)
+
+    /**
+     * 播放 CUE 分轨文件：解析 .cue 文本，找到同目录被引用的音频文件，
+     * 按 INDEX 01 展开为分轨播放列表并从头开始播放第一轨（后续可在播放列表切换）。
+     */
+    private suspend fun startCuePlayback(
+        storage: Storage,
+        library: MediaLibraryEntity,
+        cueFile: StorageFile,
+    ) {
+        val cueText = withContext(Dispatchers.IO) {
+            storage.openInputStream(cueFile).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (total < MAX_CUE_BYTES) {
+                    val read = input.read(buffer, 0, minOf(buffer.size, MAX_CUE_BYTES - total))
+                    if (read == -1) break
+                    out.write(buffer, 0, read)
+                    total += read
+                }
+                out.toByteArray()
+            }
+        }
+        val sheet = CueParser.parse(decodeCueText(cueText))
+        if (sheet.tracks.isEmpty()) {
+            throw IllegalStateException(context.getString(R.string.play_error_cue_empty))
+        }
+
+        val directoryFiles = _uiState.value.files.filter { !it.isDirectory }.ifEmpty {
+            val parentPath = cueFile.path.substringBeforeLast('/', missingDelimiterValue = "")
+            val parentDir = object : AbstractStorageFile(
+                path = parentPath,
+                name = if (parentPath.isEmpty()) "" else parentPath.substringAfterLast('/'),
+                isDirectory = true,
+            ) {}
+            withContext(Dispatchers.IO) { storage.listFiles(parentDir) }.filter { !it.isDirectory }
+        }
+        val audioFiles = directoryFiles.filter { MediaFileTypes.isAudioFile(it.name) && !isCueFile(it.name) }
+        if (audioFiles.isEmpty()) {
+            throw IllegalStateException(context.getString(R.string.play_error_cue_no_audio))
+        }
+        val audioByName = audioFiles.associateBy { it.name.lowercase() }
+        val candidateNames = audioFiles.map { it.name }
+
+        val playlist = mutableListOf<PlaylistItem>()
+        val audioByPlaylistIndex = mutableListOf<StorageFile>()
+        for (track in sheet.tracks) {
+            val pickedName = CueParser.chooseAudioFile(cueFile.name, track.file, candidateNames)
+                ?: candidateNames.firstOrNull()
+                ?: continue
+            val audio = audioByName[pickedName.lowercase()] ?: continue
+            val title = track.title?.takeIf { it.isNotBlank() }
+                ?: "${sheet.title?.takeIf { it.isNotBlank() } ?: cueFile.name.substringBeforeLast('.')} · ${track.number}"
+            playlist += PlaylistItem(
+                libraryId = library.id,
+                filePath = audio.path,
+                fileName = audio.name,
+                mediaTypeValue = library.mediaType.value,
+                fileSize = audio.length,
+                displayTitle = title,
+                displayArtist = track.performer?.takeIf { it.isNotBlank() } ?: sheet.performer,
+                clipStartMs = track.startMs,
+                clipEndMs = track.endMs,
+                uniqueKeyOverride = "${library.id}:${audio.path}#cue=${track.number}",
+            )
+            audioByPlaylistIndex += audio
+        }
+        if (playlist.isEmpty()) {
+            throw IllegalStateException(context.getString(R.string.play_error_cue_no_audio))
+        }
+
+        val first = playlist.first()
+        val firstAudio = audioByPlaylistIndex.first()
+        val uniqueKey = first.uniqueKeyOverride ?: "${library.id}:${first.filePath}"
+        val source = MediaSourceBuilder.buildMediaSource(
+            storage,
+            firstAudio,
+            mediaId = uniqueKey,
+            ownsStorage = false,
+        )
+        val withinEncrypted = encryptedFolderManager.isWithinEncrypted(library.id, firstAudio.path)
+        requestStore.put(PlaylistSnapshot(playlist, 0))
+        requestStore.put(
+            PlaybackRequest(
+                source = source,
+                title = first.titleForDisplay,
+                startPositionMs = 0L,
+                history = if (withinEncrypted) null else HistoryDescriptor(
+                    uniqueKey = uniqueKey,
+                    url = firstAudio.path,
+                    mediaTypeValue = library.mediaType.value,
+                    storageId = library.id,
+                    storagePath = firstAudio.path,
+                    fileSize = firstAudio.length,
+                ),
+                isAudio = true,
+                artist = first.displayArtist,
+                clipStartMs = first.clipStartMs,
+                clipEndMs = first.clipEndMs,
+            )
+        )
+        _events.tryEmit(StorageFileEvent.NavigateToPlayer(true))
+    }
+
+    /** 解码 CUE 文本：优先 UTF-8（含 BOM），严格解码失败时回退 GB18030（中文 CUE 常见编码）。 */
+    private fun decodeCueText(bytes: ByteArray): String {
+        var start = 0
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            start = 3
+        }
+        val body = if (start == 0) bytes else bytes.copyOfRange(start, bytes.size)
+        return try {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            decoder.decode(java.nio.ByteBuffer.wrap(body)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            String(body, charset("GB18030"))
+        }
+    }
+
     /**
      * 构造同目录媒体文件播放列表。
      *
@@ -2167,7 +2299,7 @@ class StorageFileViewModel @Inject constructor(
         // 导致播放列表顺序与文件浏览页显示顺序不一致。改用已按排序配置排好的 files。
         return _uiState.value.files
             .filter { sf ->
-                !sf.isDirectory && (
+                !sf.isDirectory && !isCueFile(sf.name) && (
                     (isAudio && MediaFileTypes.isAudioFile(sf.name)) ||
                         (!isAudio && MediaFileTypes.isVideoFile(sf.name))
                 )
