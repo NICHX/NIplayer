@@ -57,7 +57,7 @@ internal fun DownloadTaskCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(NiExtraColors.current.surfaceLevel2)
             .padding(12.dp),
     ) {
@@ -67,8 +67,7 @@ internal fun DownloadTaskCard(
         ) {
             Text(
                 text = task.fileName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

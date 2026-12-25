@@ -1,7 +1,7 @@
 package com.nichx.niplayer.feature.home.settings
 
 import com.nichx.niplayer.feature.home.R
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,18 +12,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FloatingActionButton
 import com.nichx.niplayer.designsystem.components.NiConfirmDialog
 import com.nichx.niplayer.designsystem.components.NiInfoDialog
 import com.nichx.niplayer.designsystem.components.NiTextField
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,7 +51,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nichx.niplayer.datastore.VideoExtensionSettings
 import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiTopBar
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 
 /**
  * 扫描目录管理页。
@@ -255,24 +253,22 @@ private fun ExtendFolderTab(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
             count = folders.size,
             key = { index -> folders[index].folderPath },
         ) { index ->
             val folder = folders[index]
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(NiExtraColors.current.surfaceLevel2),
-            ) {
+            SettingsCard {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    SettingsIconTile(icon = Icons.Filled.Folder)
+                    Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
                         Text(
                             text = folder.folderPath,
@@ -295,12 +291,6 @@ private fun ExtendFolderTab(
                     }
                 }
             }
-            if (index < folders.size - 1) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-            }
         }
     }
 }
@@ -318,24 +308,22 @@ private fun FilterFolderTab(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
             count = folders.size,
             key = { index -> folders[index].folderPath },
         ) { index ->
             val folder = folders[index]
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(NiExtraColors.current.surfaceLevel2),
-            ) {
+            SettingsCard {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    SettingsIconTile(icon = Icons.Filled.Folder)
+                    Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
                         Text(
                             text = folder.folderPath,
@@ -354,12 +342,6 @@ private fun FilterFolderTab(
                         onCheckedChange = { onToggle(folder) },
                     )
                 }
-            }
-            if (index < folders.size - 1) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
             }
         }
     }

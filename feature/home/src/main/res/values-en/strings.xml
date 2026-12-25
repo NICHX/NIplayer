@@ -45,6 +45,7 @@
 
     <!-- Common -->
     <string name="about_title">About</string>
+    <string name="about_licenses">Open-source licenses</string>
     <string name="promo_unraid_url">https://github.com/NICHX/unraid-assistant-releases</string>
     <string name="promo_view_hint">View project details</string>
     <string name="promo_view_open">Open project</string>
@@ -315,6 +316,25 @@
     <string name="settings_search_results">Search results</string>
     <string name="settings_search_secondary_results">Related settings</string>
     <string name="settings_search_empty">No matching settings</string>
+    <string name="settings_search_result_count">%1$d results</string>
+    <string name="settings_search_empty_query">No settings matching \"%1$s\"</string>
+    <string name="settings_brand_version">v%1$s (%2$s)</string>
+    <string name="settings_group_promo">Promotion &amp; support</string>
+    <string name="settings_group_advanced">Advanced</string>
+    <string name="settings_category_playback">Playback</string>
+    <string name="settings_category_playback_sub">Audio &amp; video players, equalizer and lyrics</string>
+    <string name="settings_category_library">Library</string>
+    <string name="settings_category_library_sub">Thumbnails, scanning and playback history</string>
+    <string name="settings_category_appearance">Appearance</string>
+    <string name="settings_category_appearance_sub">Theme, app icon and language</string>
+    <string name="settings_category_storage">Storage &amp; sync</string>
+    <string name="settings_category_storage_sub">Transfers, backup &amp; restore and cache</string>
+    <string name="settings_category_system">System</string>
+    <string name="settings_category_system_sub">Experimental features, updates and about</string>
+    <string name="settings_category_group_players">Players</string>
+    <string name="settings_category_group_sound">Sound</string>
+    <string name="settings_category_group_theme">Theme &amp; icon</string>
+    <string name="settings_category_group_about">About &amp; updates</string>
     <string name="settings_lyric_providers_group">Online lyric sources</string>
     <string name="settings_lyric_provider_hint">Enable this source when searching online lyrics</string>
     <string name="player_auto_online_lyric">Auto-match online lyrics when no local lyrics exist</string>

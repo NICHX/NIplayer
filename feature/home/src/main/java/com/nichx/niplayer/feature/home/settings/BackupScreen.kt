@@ -151,7 +151,7 @@ fun BackupScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(extraColors.surfaceLevel2)
                     .padding(16.dp),
             ) {

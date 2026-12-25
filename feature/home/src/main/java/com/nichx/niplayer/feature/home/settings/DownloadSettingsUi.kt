@@ -50,28 +50,22 @@ internal fun DownloadSettingsCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(NiExtraColors.current.surfaceLevel2)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Filled.Settings,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(8.dp))
+        SettingsIconTile(icon = Icons.Filled.Settings)
+        Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
             Text(
                 text = stringResource(R.string.download_settings_title),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleMedium,
             )
             Text(
                 text = if (hasDir) dirInfo.path else stringResource(R.string.download_manager_no_dir),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

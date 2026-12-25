@@ -17,16 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,8 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nichx.niplayer.datastore.IconSettings
-import com.nichx.niplayer.designsystem.components.NiScaffold
-import com.nichx.niplayer.designsystem.components.NiTopBar
 import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import com.nichx.niplayer.feature.home.R
 
@@ -61,63 +55,40 @@ fun IconScreen(onBack: () -> Unit = {}) {
     val current by IconSettings.iconFlow.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    NiScaffold(
-        topBar = {
-            NiTopBar(
-                title = stringResource(R.string.app_icon_title),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Spacer(Modifier.height(padding.calculateTopPadding()))
+    SettingsPage(
+        title = stringResource(R.string.app_icon_title),
+        onBack = onBack,
+    ) {
+        // ── 当前图标预览 ──
+        CurrentIconCard(icon = current)
 
-            // ── 当前图标预览 ──
-            CurrentIconCard(icon = current)
+        // ── 预设标题 ──
+        Text(
+            text = stringResource(R.string.app_icon_presets),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 6.dp),
+        )
 
-            // ── 预设标题 ──
-            Text(
-                text = stringResource(R.string.app_icon_presets),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
-            )
-
-            // ── 预设网格（每行四个）──
-            IconSettings.AppIcon.entries.chunked(4).forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    row.forEach { icon ->
-                        IconOptionCard(
-                            icon = icon,
-                            isSelected = current == icon,
-                            onClick = { IconSettings.setIcon(context, icon) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    repeat(4 - row.size) {
-                        Spacer(Modifier.weight(1f))
-                    }
+        // ── 预设网格（每行四个）──
+        IconSettings.AppIcon.entries.chunked(4).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                row.forEach { icon ->
+                    IconOptionCard(
+                        icon = icon,
+                        isSelected = current == icon,
+                        onClick = { IconSettings.setIcon(context, icon) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(4 - row.size) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
-
-            Spacer(Modifier.height(padding.calculateBottomPadding()))
         }
     }
 }
@@ -128,7 +99,7 @@ private fun CurrentIconCard(icon: IconSettings.AppIcon) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(NiExtraColors.current.surfaceLevel2)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +177,7 @@ private fun IconOptionCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

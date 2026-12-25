@@ -2,25 +2,23 @@ package com.nichx.niplayer.feature.home.settings
 
 import com.nichx.niplayer.feature.home.R
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayCircleOutline
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.DoubleArrow
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.TextFormat
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -44,9 +41,7 @@ import com.nichx.niplayer.datastore.SubtitleSettings
 import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.NiInfoDialog
 import com.nichx.niplayer.designsystem.components.NiListItemDialog
-import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiTextField
-import com.nichx.niplayer.designsystem.components.NiTopBar
 
 /** assrt.net 登录注册页，用于 ASSRT Token 指引链接跳转。 */
 private const val ASSRT_URL = "https://secure.assrt.net/user/logon.xml"
@@ -110,117 +105,111 @@ fun VideoPlayerSettingsScreen(
         else -> stringResource(R.string.player_orientation_landscape)
     }
 
-    NiScaffold(
-        topBar = {
-            NiTopBar(
-                title = stringResource(R.string.player_settings_title),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
+    SettingsPage(
+        title = stringResource(R.string.player_settings_title),
+        onBack = onBack,
+    ) {
+        SettingsGroupSection(
+            title = stringResource(R.string.player_kernel),
+        ) {
+            SettingInfoRow(
+                icon = Icons.Filled.Settings,
+                label = stringResource(R.string.player_current_kernel),
+                value = "AndroidX Media3",
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.GraphicEq,
+                label = stringResource(R.string.player_pitch_preserve),
+                description = stringResource(R.string.player_pitch_preserve_desc),
+                checked = pitchPreservation,
+                onCheckedChange = {
+                    pitchPreservation = it
+                    PlayerSettings.pitchPreservationEnabled = it
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.ScreenRotation,
+                label = stringResource(R.string.player_orientation_mode),
+                value = orientationModeLabel,
+                infoOnClick = { showOrientationHintDialog = true },
+                onClick = { showOrientationDialog = true },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.Tune,
+                label = stringResource(R.string.player_ctrl_portrait),
+                value = stringResource(R.string.player_ctrl_customize_desc),
+                onClick = { editingControl = PlayerControlOrientation.PORTRAIT },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.Tune,
+                label = stringResource(R.string.player_ctrl_landscape),
+                value = stringResource(R.string.player_ctrl_customize_desc),
+                onClick = { editingControl = PlayerControlOrientation.LANDSCAPE },
+            )
+        }
+
+        SettingsGroupSection(
+            title = stringResource(R.string.player_subtitle_title),
         ) {
-            Spacer(Modifier.height(padding.calculateTopPadding()))
-            SettingsGroupSection(
-                title = stringResource(R.string.player_kernel),
-                icon = Icons.Filled.PlayCircleOutline,
-                iconBg = Color(0xFF2095F4),
-            ) {
-                SettingInfoRow(label = stringResource(R.string.player_current_kernel), value = "AndroidX Media3")
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_pitch_preserve),
-                    description = stringResource(R.string.player_pitch_preserve_desc),
-                    checked = pitchPreservation,
-                    onCheckedChange = {
-                        pitchPreservation = it
-                        PlayerSettings.pitchPreservationEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_orientation_mode),
-                    value = orientationModeLabel,
-                    infoOnClick = { showOrientationHintDialog = true },
-                    onClick = { showOrientationDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_ctrl_portrait),
-                    value = stringResource(R.string.player_ctrl_customize_desc),
-                    onClick = { editingControl = PlayerControlOrientation.PORTRAIT },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_ctrl_landscape),
-                    value = stringResource(R.string.player_ctrl_customize_desc),
-                    onClick = { editingControl = PlayerControlOrientation.LANDSCAPE },
-                )
-            }
-
-            SettingsGroupSection(
-                title = stringResource(R.string.player_subtitle_title),
+            SettingSwitchRow(
                 icon = Icons.Filled.Subtitles,
-                iconBg = Color(0xFF9C27B0),
-            ) {
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_auto_subtitle),
-                    description = stringResource(R.string.player_auto_subtitle_desc),
-                    checked = autoLoadSubtitle,
-                    onCheckedChange = {
-                        autoLoadSubtitle = it
-                        SubtitleSettings.autoLoadSameNameSubtitle = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_subtitle_priority),
-                    value = subtitlePriority.ifEmpty { stringResource(R.string.player_subtitle_priority_default) },
-                    onClick = { showPriorityDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = "ASSRT Token",
-                    value = if (SubtitleSettings.assrtToken.isBlank()) stringResource(R.string.lrcapi_not_set) else stringResource(R.string.lrcapi_auth_set),
-                    onClick = { showTokenDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingInfoRow(
-                    label = stringResource(R.string.player_subtitle_style),
-                    value = stringResource(R.string.player_subtitle_style_value),
-                )
-            }
+                label = stringResource(R.string.player_auto_subtitle),
+                description = stringResource(R.string.player_auto_subtitle_desc),
+                checked = autoLoadSubtitle,
+                onCheckedChange = {
+                    autoLoadSubtitle = it
+                    SubtitleSettings.autoLoadSameNameSubtitle = it
+                },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.Sort,
+                label = stringResource(R.string.player_subtitle_priority),
+                value = subtitlePriority.ifEmpty { stringResource(R.string.player_subtitle_priority_default) },
+                onClick = { showPriorityDialog = true },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.Key,
+                label = "ASSRT Token",
+                value = if (SubtitleSettings.assrtToken.isBlank()) stringResource(R.string.lrcapi_not_set) else stringResource(R.string.lrcapi_auth_set),
+                onClick = { showTokenDialog = true },
+            )
+            SettingsRowDivider()
+            SettingInfoRow(
+                icon = Icons.Filled.TextFormat,
+                label = stringResource(R.string.player_subtitle_style),
+                value = stringResource(R.string.player_subtitle_style_value),
+            )
+        }
 
-            SettingsGroupSection(
-                title = stringResource(R.string.player_progress_title),
-                icon = Icons.Filled.Speed,
-                iconBg = Color(0xFFFF6D00),
-            ) {
-                SettingClickRow(
-                    label = stringResource(R.string.player_long_press_speed),
-                    value = longPressTimeoutLabel,
-                    onClick = { showLongPressDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_slide_seek_sensitivity),
-                    value = seekSensitivityLabel,
-                    onClick = { showSeekDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_double_tap_skip),
-                    value = doubleTapLabel,
-                    onClick = { showDoubleTapDialog = true },
-                )
-            }
-            Spacer(Modifier.height(padding.calculateBottomPadding()))
+        SettingsGroupSection(
+            title = stringResource(R.string.player_progress_title),
+        ) {
+            SettingClickRow(
+                icon = Icons.Filled.FastForward,
+                label = stringResource(R.string.player_long_press_speed),
+                value = longPressTimeoutLabel,
+                onClick = { showLongPressDialog = true },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.TouchApp,
+                label = stringResource(R.string.player_slide_seek_sensitivity),
+                value = seekSensitivityLabel,
+                onClick = { showSeekDialog = true },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.DoubleArrow,
+                label = stringResource(R.string.player_double_tap_skip),
+                value = doubleTapLabel,
+                onClick = { showDoubleTapDialog = true },
+            )
         }
     }
 

@@ -1,32 +1,32 @@
 package com.nichx.niplayer.feature.home.settings
 
 import com.nichx.niplayer.feature.home.R
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.AppleAuroraMode
 import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.PlayerSettings
@@ -37,8 +37,6 @@ import com.nichx.niplayer.player.kernel.audio.UsbBitPerfectWarning
 import com.nichx.niplayer.player.kernel.audio.queryUsbBitPerfectSupport
 import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.NiListItemDialog
-import com.nichx.niplayer.designsystem.components.NiScaffold
-import com.nichx.niplayer.designsystem.components.NiTopBar
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -142,234 +140,220 @@ fun AudioPlayerSettingsScreen(
     val audioStyleLabel = appearanceLabelOf(audioPlayerStyle)
     val minMinutesLabel = stringResource(R.string.player_audio_progress_threshold_value, minMinutes)
 
-    NiScaffold(
-        topBar = {
-            NiTopBar(
-                title = stringResource(R.string.player_audio_settings_title),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
+    SettingsPage(
+        title = stringResource(R.string.player_audio_settings_title),
+        onBack = onBack,
+    ) {
+        SettingsGroupSection(
+            title = stringResource(R.string.player_audio_group_playback),
+        ) {
+            SettingSwitchRow(
+                icon = Icons.Filled.History,
+                label = stringResource(R.string.player_remember_audio_progress),
+                description = stringResource(R.string.player_remember_audio_progress_desc),
+                checked = rememberAudioProgress,
+                onCheckedChange = {
+                    rememberAudioProgress = it
+                    PlayerSettings.rememberAudioProgress = it
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Spacer(Modifier.height(padding.calculateTopPadding()))
-            SettingsGroupSection(
-                title = stringResource(R.string.player_audio_group_playback),
-                icon = Icons.Filled.MusicNote,
-                iconBg = Color(0xFF1DB954),
-            ) {
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_remember_audio_progress),
-                    description = stringResource(R.string.player_remember_audio_progress_desc),
-                    checked = rememberAudioProgress,
-                    onCheckedChange = {
-                        rememberAudioProgress = it
-                        PlayerSettings.rememberAudioProgress = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_audio_progress_threshold),
-                    value = minMinutesLabel,
-                    onClick = { showThresholdDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_pitch_preserve),
-                    description = stringResource(R.string.player_pitch_preserve_desc),
-                    checked = pitchPreservation,
-                    onCheckedChange = {
-                        pitchPreservation = it
-                        PlayerSettings.pitchPreservationEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_audio_crossfade),
-                    description = stringResource(R.string.player_audio_crossfade_desc),
-                    checked = audioCrossfade,
-                    onCheckedChange = {
-                        audioCrossfade = it
-                        PlayerSettings.audioCrossfadeEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_usb_bit_perfect),
-                    description = usbBitPerfectDescription(usbState),
-                    checked = usbBitPerfect,
-                    onCheckedChange = {
-                        usbBitPerfect = it
-                        PlayerSettings.usbBitPerfectEnabled = it
-                        onUsbBitPerfectChanged()
-                    },
-                )
-            }
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.Timer,
+                label = stringResource(R.string.player_audio_progress_threshold),
+                value = minMinutesLabel,
+                onClick = { showThresholdDialog = true },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.GraphicEq,
+                label = stringResource(R.string.player_pitch_preserve),
+                description = stringResource(R.string.player_pitch_preserve_desc),
+                checked = pitchPreservation,
+                onCheckedChange = {
+                    pitchPreservation = it
+                    PlayerSettings.pitchPreservationEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.SwapHoriz,
+                label = stringResource(R.string.player_audio_crossfade),
+                description = stringResource(R.string.player_audio_crossfade_desc),
+                checked = audioCrossfade,
+                onCheckedChange = {
+                    audioCrossfade = it
+                    PlayerSettings.audioCrossfadeEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Usb,
+                label = stringResource(R.string.player_usb_bit_perfect),
+                description = usbBitPerfectDescription(usbState),
+                checked = usbBitPerfect,
+                onCheckedChange = {
+                    usbBitPerfect = it
+                    PlayerSettings.usbBitPerfectEnabled = it
+                    onUsbBitPerfectChanged()
+                },
+            )
+        }
 
-            SettingsGroupSection(
-                title = stringResource(R.string.player_audio_group_appearance),
+        SettingsGroupSection(
+            title = stringResource(R.string.player_audio_group_appearance),
+        ) {
+            SettingClickRow(
                 icon = Icons.Filled.Palette,
-                iconBg = Color(0xFF00ACC1),
-            ) {
+                label = stringResource(R.string.player_audio_appearance),
+                value = audioStyleLabel,
+                onClick = { showAppearanceDialog = true },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Lyrics,
+                label = stringResource(R.string.player_lyric_per_char),
+                description = stringResource(R.string.player_lyric_per_char_desc),
+                checked = lyricPerChar,
+                onCheckedChange = {
+                    lyricPerChar = it
+                    PlayerSettings.lyricPerCharEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.AutoAwesome,
+                label = stringResource(R.string.player_lyric_amll),
+                description = stringResource(R.string.player_lyric_amll_desc),
+                checked = lyricAmllEffects,
+                onCheckedChange = {
+                    lyricAmllEffects = it
+                    PlayerSettings.lyricAmllEffectsEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Translate,
+                label = stringResource(R.string.player_lyric_translation),
+                description = stringResource(R.string.player_lyric_translation_desc),
+                checked = lyricTranslation,
+                onCheckedChange = {
+                    lyricTranslation = it
+                    PlayerSettings.lyricTranslationEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Animation,
+                label = stringResource(R.string.player_auto_motion_cover),
+                description = stringResource(R.string.player_auto_motion_cover_desc),
+                checked = autoMotionCover,
+                onCheckedChange = {
+                    autoMotionCover = it
+                    PlayerSettings.autoMotionCoverEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Wifi,
+                label = stringResource(R.string.player_auto_motion_cover_wifi_only),
+                description = stringResource(R.string.player_auto_motion_cover_wifi_only_desc),
+                checked = autoMotionCoverWifiOnly,
+                onCheckedChange = {
+                    autoMotionCoverWifiOnly = it
+                    PlayerSettings.autoMotionCoverWifiOnly = it
+                },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.Wallpaper,
+                label = stringResource(R.string.player_apple_aurora_mode),
+                value = auroraModeLabel(appleAuroraMode),
+                description = auroraModeDescription(appleAuroraMode),
+                onClick = { showAuroraModeDialog = true },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Equalizer,
+                label = stringResource(R.string.player_apple_aurora_rhythm),
+                description = stringResource(R.string.player_apple_aurora_rhythm_desc),
+                checked = appleAuroraRhythm,
+                onCheckedChange = {
+                    appleAuroraRhythm = it
+                    PlayerSettings.appleAuroraRhythmEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.FontDownload,
+                label = stringResource(R.string.player_cover_font),
+                value = coverFontName.ifEmpty { stringResource(R.string.player_cover_font_default) },
+                description = stringResource(R.string.player_cover_font_desc),
+                onClick = { pickCoverFont.launch("*/*") },
+            )
+            if (coverFontName.isNotEmpty()) {
+                SettingsRowDivider()
                 SettingClickRow(
-                    label = stringResource(R.string.player_audio_appearance),
-                    value = audioStyleLabel,
-                    onClick = { showAppearanceDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_lyric_per_char),
-                    description = stringResource(R.string.player_lyric_per_char_desc),
-                    checked = lyricPerChar,
-                    onCheckedChange = {
-                        lyricPerChar = it
-                        PlayerSettings.lyricPerCharEnabled = it
+                    icon = Icons.Filled.RestartAlt,
+                    label = stringResource(R.string.player_cover_font_reset),
+                    value = "",
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { CoverLabelFontStore.apply(context, null) }
+                            coverFontName = ""
+                        }
                     },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_lyric_amll),
-                    description = stringResource(R.string.player_lyric_amll_desc),
-                    checked = lyricAmllEffects,
-                    onCheckedChange = {
-                        lyricAmllEffects = it
-                        PlayerSettings.lyricAmllEffectsEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_lyric_translation),
-                    description = stringResource(R.string.player_lyric_translation_desc),
-                    checked = lyricTranslation,
-                    onCheckedChange = {
-                        lyricTranslation = it
-                        PlayerSettings.lyricTranslationEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_auto_motion_cover),
-                    description = stringResource(R.string.player_auto_motion_cover_desc),
-                    checked = autoMotionCover,
-                    onCheckedChange = {
-                        autoMotionCover = it
-                        PlayerSettings.autoMotionCoverEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_auto_motion_cover_wifi_only),
-                    description = stringResource(R.string.player_auto_motion_cover_wifi_only_desc),
-                    checked = autoMotionCoverWifiOnly,
-                    onCheckedChange = {
-                        autoMotionCoverWifiOnly = it
-                        PlayerSettings.autoMotionCoverWifiOnly = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_apple_aurora_mode),
-                    value = auroraModeLabel(appleAuroraMode),
-                    description = auroraModeDescription(appleAuroraMode),
-                    onClick = { showAuroraModeDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_apple_aurora_rhythm),
-                    description = stringResource(R.string.player_apple_aurora_rhythm_desc),
-                    checked = appleAuroraRhythm,
-                    onCheckedChange = {
-                        appleAuroraRhythm = it
-                        PlayerSettings.appleAuroraRhythmEnabled = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingClickRow(
-                    label = stringResource(R.string.player_cover_font),
-                    value = coverFontName.ifEmpty { stringResource(R.string.player_cover_font_default) },
-                    description = stringResource(R.string.player_cover_font_desc),
-                    onClick = { pickCoverFont.launch("*/*") },
-                )
-                if (coverFontName.isNotEmpty()) {
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingClickRow(
-                        label = stringResource(R.string.player_cover_font_reset),
-                        value = "",
-                        onClick = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) { CoverLabelFontStore.apply(context, null) }
-                                coverFontName = ""
-                            }
-                        },
-                    )
-                }
-            }
-            SettingsGroupSection(
-                title = stringResource(R.string.settings_lyric_providers_group),
-                icon = Icons.Filled.Search,
-                iconBg = Color(0xFF3949AB),
-            ) {
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_auto_online_lyric),
-                    description = stringResource(R.string.player_auto_online_lyric_desc),
-                    checked = autoOnlineLyric,
-                    onCheckedChange = {
-                        autoOnlineLyric = it
-                        PlayerSettings.autoOnlineLyricEnabled = it
-                    },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_lock_screen_lyric),
-                    description = stringResource(R.string.player_lock_screen_lyric_desc),
-                    checked = lockScreenLyric,
-                    onCheckedChange = {
-                        lockScreenLyric = it
-                        PlayerSettings.lockScreenLyricEnabled = it
-                    },
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-                LyricProvider.entries.forEachIndexed { index, provider ->
-                    if (index > 0) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        )
-                    }
-                    SettingSwitchRow(
-                        label = lyricProviderLabel(provider),
-                        description = stringResource(R.string.settings_lyric_provider_hint),
-                        checked = lyricProviders[provider] ?: true,
-                        onCheckedChange = { enabled ->
-                            lyricProviders = lyricProviders + (provider to enabled)
-                            PlayerSettings.setLyricProviderEnabled(provider.name, enabled)
-                        },
-                    )
-                }
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 56.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                )
-                SettingClickRow(
-                    label = stringResource(R.string.player_lyric_widget_text_size),
-                    value = stringResource(R.string.player_lyric_widget_text_size_value, widgetTextSize),
-                    description = stringResource(R.string.player_lyric_widget_text_size_desc),
-                    onClick = { showWidgetSizeDialog = true },
                 )
             }
-            Spacer(Modifier.height(padding.calculateBottomPadding()))
+        }
+        SettingsGroupSection(
+            title = stringResource(R.string.settings_lyric_providers_group),
+        ) {
+            SettingSwitchRow(
+                icon = Icons.Filled.Language,
+                label = stringResource(R.string.player_auto_online_lyric),
+                description = stringResource(R.string.player_auto_online_lyric_desc),
+                checked = autoOnlineLyric,
+                onCheckedChange = {
+                    autoOnlineLyric = it
+                    PlayerSettings.autoOnlineLyricEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Lock,
+                label = stringResource(R.string.player_lock_screen_lyric),
+                description = stringResource(R.string.player_lock_screen_lyric_desc),
+                checked = lockScreenLyric,
+                onCheckedChange = {
+                    lockScreenLyric = it
+                    PlayerSettings.lockScreenLyricEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            LyricProvider.entries.forEachIndexed { index, provider ->
+                if (index > 0) {
+                    SettingsRowDivider()
+                }
+                SettingSwitchRow(
+                    icon = Icons.Filled.Cloud,
+                    label = lyricProviderLabel(provider),
+                    description = stringResource(R.string.settings_lyric_provider_hint),
+                    checked = lyricProviders[provider] ?: true,
+                    onCheckedChange = { enabled ->
+                        lyricProviders = lyricProviders + (provider to enabled)
+                        PlayerSettings.setLyricProviderEnabled(provider.name, enabled)
+                    },
+                )
+            }
+            SettingsRowDivider()
+            SettingClickRow(
+                icon = Icons.Filled.TextFields,
+                label = stringResource(R.string.player_lyric_widget_text_size),
+                value = stringResource(R.string.player_lyric_widget_text_size_value, widgetTextSize),
+                description = stringResource(R.string.player_lyric_widget_text_size_desc),
+                onClick = { showWidgetSizeDialog = true },
+            )
         }
     }
 

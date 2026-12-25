@@ -45,6 +45,7 @@
 
     <!-- 通用 -->
     <string name="about_title">关于</string>
+    <string name="about_licenses">开源许可</string>
     <string name="promo_unraid_url">https://github.com/NICHX/unraid-assistant-releases</string>
     <string name="promo_view_hint">查看项目详情</string>
     <string name="promo_view_open">访问项目</string>
@@ -315,6 +316,25 @@
     <string name="settings_search_results">搜索结果</string>
     <string name="settings_search_secondary_results">相关设置项</string>
     <string name="settings_search_empty">没有匹配的设置项</string>
+    <string name="settings_search_result_count">%1$d 项结果</string>
+    <string name="settings_search_empty_query">没有找到「%1$s」相关的设置</string>
+    <string name="settings_brand_version">v%1$s (%2$s)</string>
+    <string name="settings_group_promo">推广与赞助</string>
+    <string name="settings_group_advanced">高级</string>
+    <string name="settings_category_playback">播放</string>
+    <string name="settings_category_playback_sub">音频与视频播放器、均衡器与歌词</string>
+    <string name="settings_category_library">媒体库</string>
+    <string name="settings_category_library_sub">缩略图、扫描管理与播放记录</string>
+    <string name="settings_category_appearance">外观</string>
+    <string name="settings_category_appearance_sub">主题配色、应用图标与界面语言</string>
+    <string name="settings_category_storage">存储与同步</string>
+    <string name="settings_category_storage_sub">传输任务、备份恢复与缓存清理</string>
+    <string name="settings_category_system">系统</string>
+    <string name="settings_category_system_sub">实验功能、检查更新与关于</string>
+    <string name="settings_category_group_players">播放器</string>
+    <string name="settings_category_group_sound">音效</string>
+    <string name="settings_category_group_theme">主题与图标</string>
+    <string name="settings_category_group_about">关于与更新</string>
     <string name="settings_lyric_providers_group">在线歌词来源</string>
     <string name="settings_lyric_provider_hint">搜索在线歌词时启用此来源</string>
     <string name="player_auto_online_lyric">无本地歌词时自动匹配在线歌词</string>

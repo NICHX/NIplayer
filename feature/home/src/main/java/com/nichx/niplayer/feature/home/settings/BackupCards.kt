@@ -4,7 +4,6 @@ import com.nichx.niplayer.feature.home.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,7 +88,7 @@ internal fun WebDavServerCard(
     val selected = libraries.firstOrNull { it.id == selectedId }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
     val dropdownColors = NiTextFieldDefaults.colors(
         focusedBorderColor = webdavColor,
         unfocusedBorderColor = extraColors.outlineSoft,
@@ -111,20 +110,7 @@ internal fun WebDavServerCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(webdavColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lan,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            SettingsIconTile(icon = Icons.Filled.Lan)
             Spacer(Modifier.size(10.dp))
             Text(
                 text = stringResource(R.string.backup_webdav_server),
@@ -232,26 +218,13 @@ internal fun PlayHistorySyncCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(extraColors.surfaceLevel2)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(extraColors.storageWebdavColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudSync,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            SettingsIconTile(icon = Icons.Filled.CloudSync)
             Spacer(Modifier.size(10.dp))
             Text(
                 text = stringResource(R.string.backup_cloud_sync),
@@ -365,7 +338,7 @@ internal fun WebDavBackupCard(
     var fileMenuExpanded by remember { mutableStateOf(false) }
     val selectedFile = backupFiles.firstOrNull { it.name == selectedFileName }
 
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
     val dropdownColors = NiTextFieldDefaults.colors(
         focusedBorderColor = webdavColor,
         unfocusedBorderColor = extraColors.outlineSoft,
@@ -387,20 +360,7 @@ internal fun WebDavBackupCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(webdavColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudUpload,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            SettingsIconTile(icon = Icons.Filled.CloudUpload)
             Spacer(Modifier.size(10.dp))
             Text(
                 text = stringResource(R.string.backup_webdav_backup_restore),
@@ -565,26 +525,13 @@ internal fun LocalBackupCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(extraColors.surfaceLevel2)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF43A047)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudUpload,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            SettingsIconTile(icon = Icons.Filled.CloudUpload)
             Spacer(Modifier.size(10.dp))
             Text(
                 text = stringResource(R.string.backup_local_title),
@@ -843,7 +790,7 @@ private fun BackupResultContent(result: BackupDialogState.Result) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                             .padding(horizontal = 12.dp, vertical = 2.dp),
                     ) {

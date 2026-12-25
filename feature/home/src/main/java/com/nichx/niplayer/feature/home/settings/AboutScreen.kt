@@ -23,7 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -44,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiTopBar
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 
 /**
  * 关于页：应用版本 + 开源依赖许可证。
@@ -100,29 +100,33 @@ fun AboutScreen(
         ) {
             // ---- 应用信息 ----
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(NiExtraColors.current.surfaceLevel2)
-                        .padding(16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                SettingsCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(52.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                        ),
+                                    ),
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = "N",
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(26.dp),
                             )
                         }
-                        Spacer(Modifier.width(16.dp))
+                        Spacer(Modifier.width(14.dp))
                         Column {
                             Text(
                                 text = "NIplayer",
@@ -130,20 +134,29 @@ fun AboutScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = versionName.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            BuildTypeBadge(isDebug)
-                        }
+                                Text(
+                                    text = versionName.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                BuildTypeBadge(isDebug)
+                            }
                         }
                     }
                 }
             }
 
             // ---- 开源依赖 ----
+            item {
+                Text(
+                    text = stringResource(R.string.about_licenses),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp, top = 4.dp),
+                )
+            }
             items(
                 items = LicenseGroup.entries,
                 key = { it.name },
@@ -156,20 +169,12 @@ fun AboutScreen(
 
 @Composable
 private fun LicenseGroupCard(group: LicenseGroup) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(NiExtraColors.current.surfaceLevel2),
-    ) {
+    SettingsCard {
         Column(modifier = Modifier.animateContentSize()) {
             group.dependencies.forEachIndexed { index, dep ->
                 LicenseItemRow(dep)
                 if (index < group.dependencies.size - 1) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 56.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
+                    SettingsDivider()
                 }
             }
         }

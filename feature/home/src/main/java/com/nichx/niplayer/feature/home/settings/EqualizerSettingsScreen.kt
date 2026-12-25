@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,13 +23,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,12 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.AudioSettings
 import com.nichx.niplayer.player.kernel.audio.EqualizerResponse
-import com.nichx.niplayer.designsystem.components.NiGlassSwitch
-import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiSlider
-import com.nichx.niplayer.designsystem.components.NiTopBar
 import com.nichx.niplayer.designsystem.components.NiVerticalSlider
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import java.util.Locale
 import kotlin.math.abs
 
@@ -94,112 +92,68 @@ fun EqualizerSettingsScreen(
     val applyEqualizer: () -> Unit = onApplyToPlayer
     val applyEqualizerLive: () -> Unit = onApplyLiveToPlayer
 
-    NiScaffold(
-        topBar = {
-            NiTopBar(
-                title = stringResource(R.string.equalizer_title),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
+    SettingsPage(
+        title = stringResource(R.string.equalizer_title),
+        onBack = onBack,
+    ) {
+        SettingsGroupSection(title = "") {
+            SettingSwitchRow(
+                icon = Icons.Filled.Equalizer,
+                label = stringResource(R.string.equalizer_enable),
+                description = stringResource(R.string.equalizer_enable_desc),
+                checked = enabled,
+                onCheckedChange = {
+                    enabled = it
+                    AudioSettings.equalizerEnabled = it
+                    applyEqualizer()
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Spacer(Modifier.height(padding.calculateTopPadding()))
-            // 总开关
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
-                        Text(
-                            text = stringResource(R.string.equalizer_enable),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.equalizer_enable_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    NiGlassSwitch(checked = enabled, onCheckedChange = {
-                        enabled = it
-                        AudioSettings.equalizerEnabled = it
-                        applyEqualizer()
-                    })
-                }
-            }
+        }
 
-            // 预设（横向滚动卡片）
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(NiExtraColors.current.surfaceLevel2)
-                    .padding(vertical = 16.dp),
+        SettingsGroupSection(title = stringResource(R.string.equalizer_presets)) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.equalizer_presets),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
-                Spacer(Modifier.size(12.dp))
-                LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item {
-                        PresetCard(
-                            name = stringResource(R.string.equalizer_preset_custom),
-                            isSelected = selectedPreset == -1,
-                            enabled = enabled,
-                            onClick = {
-                                selectedPreset = -1
-                                AudioSettings.equalizerPresetIndex = -1
-                            },
-                        )
-                    }
-                    itemsIndexed(BUILTIN_PRESETS) { index, preset ->
-                        val isSelected = selectedPreset == index
-                        PresetCard(
-                            name = stringResource(preset.nameRes),
-                            isSelected = isSelected,
-                            enabled = enabled,
-                            onClick = {
-                                selectedPreset = index
-                                preset.gains.forEachIndexed { band, gain ->
-                                    AudioSettings.setBandLevel(band, gain)
-                                }
-                                AudioSettings.equalizerPresetIndex = index
-                                refreshKey++
-                                applyEqualizerLive()
-                            },
-                        )
-                    }
+                item {
+                    PresetCard(
+                        name = stringResource(R.string.equalizer_preset_custom),
+                        isSelected = selectedPreset == -1,
+                        enabled = enabled,
+                        onClick = {
+                            selectedPreset = -1
+                            AudioSettings.equalizerPresetIndex = -1
+                        },
+                    )
+                }
+                itemsIndexed(BUILTIN_PRESETS) { index, preset ->
+                    val isSelected = selectedPreset == index
+                    PresetCard(
+                        name = stringResource(preset.nameRes),
+                        isSelected = isSelected,
+                        enabled = enabled,
+                        onClick = {
+                            selectedPreset = index
+                            preset.gains.forEachIndexed { band, gain ->
+                                AudioSettings.setBandLevel(band, gain)
+                            }
+                            AudioSettings.equalizerPresetIndex = index
+                            refreshKey++
+                            applyEqualizerLive()
+                        },
+                    )
                 }
             }
+        }
 
-            // 频响曲线：实时显示 10 段 + 前级叠加后的响应
-            SectionCard {
-                Text(
-                    text = stringResource(R.string.equalizer_response_curve),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+        // 频响曲线：实时显示 10 段 + 前级叠加后的响应
+        SettingsGroupSection(title = stringResource(R.string.equalizer_response_curve)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
                     text = stringResource(R.string.equalizer_response_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
                 )
                 Spacer(Modifier.size(12.dp))
                 val curve = remember(refreshKey, curveTick) {
@@ -250,22 +204,11 @@ fun EqualizerSettingsScreen(
                     Text("20 kHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
 
-            // 10 段频段调节（横向滚动的纵向滑块）
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(NiExtraColors.current.surfaceLevel2)
-                    .padding(horizontal = 12.dp, vertical = 20.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.equalizer_bands),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 6.dp),
-                )
-                Spacer(Modifier.size(12.dp))
+        // 10 段频段调节（横向滚动的纵向滑块）
+        SettingsGroupSection(title = stringResource(R.string.equalizer_bands)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 20.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -306,19 +249,20 @@ fun EqualizerSettingsScreen(
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
             }
+        }
 
+        // 前级增益 / 声道平衡 / 单声道
+        SettingsGroupSection(title = stringResource(R.string.settings_group_advanced)) {
             // 前级增益
-            SectionCard {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.equalizer_preamp),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    SettingsIconTile(icon = Icons.Filled.GraphicEq)
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
+                        Text(text = stringResource(R.string.equalizer_preamp), style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = stringResource(R.string.equalizer_preamp_desc),
                             style = MaterialTheme.typography.bodySmall,
@@ -328,8 +272,7 @@ fun EqualizerSettingsScreen(
                     }
                     Text(
                         text = formatGain(AudioSettings.equalizerPreampMb),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -346,22 +289,22 @@ fun EqualizerSettingsScreen(
                     },
                     valueRange = AudioSettings.MIN_PREAMP_MB.toFloat()..AudioSettings.MAX_PREAMP_MB.toFloat(),
                     enabled = enabled,
-                    modifier = Modifier.alpha(if (enabled) 1f else 0.5f),
+                    modifier = Modifier.padding(start = 50.dp).alpha(if (enabled) 1f else 0.5f),
                 )
             }
 
+            SettingsDivider()
+
             // 声道平衡
-            SectionCard {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.equalizer_balance),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    SettingsIconTile(icon = Icons.Filled.Tune)
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
+                        Text(text = stringResource(R.string.equalizer_balance), style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = stringResource(R.string.equalizer_balance_desc),
                             style = MaterialTheme.typography.bodySmall,
@@ -371,15 +314,14 @@ fun EqualizerSettingsScreen(
                     }
                     Text(
                         text = formatBalance(AudioSettings.balance),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(Modifier.size(8.dp))
                 var balance by remember(refreshKey) { mutableStateOf(AudioSettings.balance) }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(start = 50.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -410,46 +352,22 @@ fun EqualizerSettingsScreen(
                 }
             }
 
+            SettingsDivider()
+
             // 单声道
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {
-                        Text(
-                            text = stringResource(R.string.equalizer_mono),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.equalizer_mono_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    var mono by remember { mutableStateOf(AudioSettings.mono) }
-                    NiGlassSwitch(checked = mono, enabled = enabled, onCheckedChange = {
-                        mono = it
-                        AudioSettings.mono = it
-                        applyEqualizerLive()
-                    })
-                }
-            }
-
-            Spacer(Modifier.height(padding.calculateBottomPadding()))
+            var mono by remember { mutableStateOf(AudioSettings.mono) }
+            SettingSwitchRow(
+                icon = Icons.Filled.Speaker,
+                label = stringResource(R.string.equalizer_mono),
+                description = stringResource(R.string.equalizer_mono_desc),
+                checked = mono,
+                onCheckedChange = {
+                    mono = it
+                    AudioSettings.mono = it
+                    applyEqualizerLive()
+                },
+            )
         }
-    }
-}
-
-@Composable
-private fun SectionCard(content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(NiExtraColors.current.surfaceLevel2)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-    ) {
-        content()
     }
 }
 

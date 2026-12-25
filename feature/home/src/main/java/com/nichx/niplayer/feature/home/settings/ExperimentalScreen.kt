@@ -1,36 +1,19 @@
 package com.nichx.niplayer.feature.home.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.ViewQuilt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.ExperimentalSettings
 import com.nichx.niplayer.designsystem.components.NiConfirmDialog
-import com.nichx.niplayer.designsystem.components.NiScaffold
-import com.nichx.niplayer.designsystem.components.NiTopBar
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import com.nichx.niplayer.feature.home.R
 
 /**
@@ -41,11 +24,21 @@ import com.nichx.niplayer.feature.home.R
  * 其中「文件管理」涉及对用户文件的增删改（重命名/移动/复制/新建文件夹/删除），
  * 非主要功能且未做多机型实机验证，故开启前弹窗让用户确认风险。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExperimentalScreen(
     onBack: () -> Unit = {},
 ) {
+    SettingsPage(
+        title = stringResource(R.string.settings_entry_experimental),
+        onBack = onBack,
+    ) {
+        ExperimentalSettingsContent()
+    }
+}
+
+/** 实验性功能开关组（设置大类页与独立页共用）。 */
+@Composable
+internal fun ExperimentalSettingsContent() {
     var vrEnabled by remember { mutableStateOf(ExperimentalSettings.vrPlaybackEnabled) }
     var flatListEnabled by remember { mutableStateOf(ExperimentalSettings.flatListViewEnabled) }
     var waterfallEnabled by remember { mutableStateOf(ExperimentalSettings.waterfallGalleryEnabled) }
@@ -54,93 +47,67 @@ fun ExperimentalScreen(
     // 开启「文件管理」前的风险确认弹窗
     var showFileManagementWarning by remember { mutableStateOf(false) }
 
-    NiScaffold(
-        topBar = {
-            NiTopBar(
-                title = stringResource(R.string.settings_entry_experimental),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
+    SettingsGroupSection(title = stringResource(R.string.settings_entry_experimental)) {
+            SettingSwitchRow(
+                icon = Icons.Filled.ViewInAr,
+                label = stringResource(R.string.settings_entry_experimental_vr),
+                description = stringResource(R.string.settings_entry_experimental_vr_sub),
+                checked = vrEnabled,
+                onCheckedChange = {
+                    vrEnabled = it
+                    ExperimentalSettings.vrPlaybackEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.AutoMirrored.Filled.ViewList,
+                label = stringResource(R.string.settings_entry_experimental_flat_list),
+                description = stringResource(R.string.settings_entry_experimental_flat_list_sub),
+                checked = flatListEnabled,
+                onCheckedChange = {
+                    flatListEnabled = it
+                    ExperimentalSettings.flatListViewEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.ViewQuilt,
+                label = stringResource(R.string.settings_entry_experimental_waterfall),
+                description = stringResource(R.string.settings_entry_experimental_waterfall_sub),
+                checked = waterfallEnabled,
+                onCheckedChange = {
+                    waterfallEnabled = it
+                    ExperimentalSettings.waterfallGalleryEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.VideoLibrary,
+                label = stringResource(R.string.settings_entry_experimental_viewer_video),
+                description = stringResource(R.string.settings_entry_experimental_viewer_video_sub),
+                checked = viewerVideoEnabled,
+                onCheckedChange = {
+                    viewerVideoEnabled = it
+                    ExperimentalSettings.viewerVideoEnabled = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.FolderOpen,
+                label = stringResource(R.string.settings_entry_experimental_file_management),
+                description = stringResource(R.string.settings_entry_experimental_file_management_sub),
+                checked = fileManagementEnabled,
+                onCheckedChange = { checked ->
+                    if (checked) {
+                        // 开启前先弹风险确认，确认后才真正写入
+                        showFileManagementWarning = true
+                    } else {
+                        fileManagementEnabled = false
+                        ExperimentalSettings.fileManagementEnabled = false
                     }
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Spacer(Modifier.height(padding.calculateTopPadding()))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(NiExtraColors.current.surfaceLevel2),
-            ) {
-                Column {
-                    SettingSwitchRow(
-                        label = stringResource(R.string.settings_entry_experimental_vr),
-                        description = stringResource(R.string.settings_entry_experimental_vr_sub),
-                        checked = vrEnabled,
-                        onCheckedChange = {
-                            vrEnabled = it
-                            ExperimentalSettings.vrPlaybackEnabled = it
-                        },
-                    )
-                    SettingSwitchRow(
-                        label = stringResource(R.string.settings_entry_experimental_flat_list),
-                        description = stringResource(R.string.settings_entry_experimental_flat_list_sub),
-                        checked = flatListEnabled,
-                        onCheckedChange = {
-                            flatListEnabled = it
-                            ExperimentalSettings.flatListViewEnabled = it
-                        },
-                    )
-                    SettingSwitchRow(
-                        label = stringResource(R.string.settings_entry_experimental_waterfall),
-                        description = stringResource(R.string.settings_entry_experimental_waterfall_sub),
-                        checked = waterfallEnabled,
-                        onCheckedChange = {
-                            waterfallEnabled = it
-                            ExperimentalSettings.waterfallGalleryEnabled = it
-                        },
-                    )
-                    SettingSwitchRow(
-                        label = stringResource(R.string.settings_entry_experimental_viewer_video),
-                        description = stringResource(R.string.settings_entry_experimental_viewer_video_sub),
-                        checked = viewerVideoEnabled,
-                        onCheckedChange = {
-                            viewerVideoEnabled = it
-                            ExperimentalSettings.viewerVideoEnabled = it
-                        },
-                    )
-                    SettingSwitchRow(
-                        label = stringResource(R.string.settings_entry_experimental_file_management),
-                        description = stringResource(R.string.settings_entry_experimental_file_management_sub),
-                        checked = fileManagementEnabled,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                // 开启前先弹风险确认，确认后才真正写入
-                                showFileManagementWarning = true
-                            } else {
-                                fileManagementEnabled = false
-                                ExperimentalSettings.fileManagementEnabled = false
-                            }
-                        },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(padding.calculateBottomPadding()))
         }
-    }
 
     if (showFileManagementWarning) {
         NiConfirmDialog(

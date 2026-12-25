@@ -71,7 +71,7 @@ internal fun DownloadManagerTab(
                 top = topPadding + 8.dp,
                 bottom = 8.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "download_dir_section") {
                 DownloadSettingsCard(
@@ -100,7 +100,7 @@ internal fun DownloadManagerTab(
                 top = topPadding + 8.dp,
                 bottom = 8.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 下载设置卡片（点击打开下载设置弹窗：目录 + 歌词开关）
             item(key = "download_dir_section") {

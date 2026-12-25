@@ -1,8 +1,6 @@
 package com.nichx.niplayer.feature.home.settings
 
 import com.nichx.niplayer.feature.home.R
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -23,7 +20,6 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.HorizontalDivider
 import com.nichx.niplayer.designsystem.components.NiConfirmDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,14 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiTopBar
-import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import java.util.Locale
 
 /**
@@ -138,17 +132,13 @@ fun CacheManagerScreen(
                 ) {
                     // ---- 总览 ----
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(NiExtraColors.current.surfaceLevel2),
-                        ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
+                        SettingsCard {
+                            Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
                                 Text(
                                     text = stringResource(R.string.cache_manager_total),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                                 )
                                 Spacer(modifier = Modifier.size(8.dp))
                                 Text(
@@ -170,30 +160,21 @@ fun CacheManagerScreen(
                         Text(
                             text = stringResource(R.string.cache_manager_detail),
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 2.dp),
                         )
                     }
 
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(NiExtraColors.current.surfaceLevel2),
-                        ) {
-                            Column {
-                                uiState.items.forEachIndexed { index, item ->
-                                    CacheItemRow(
-                                        item = item,
-                                        onClear = { pendingClear = item },
-                                    )
-                                    if (index < uiState.items.size - 1) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 56.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                        )
-                                    }
+                        SettingsCard {
+                            uiState.items.forEachIndexed { index, item ->
+                                CacheItemRow(
+                                    item = item,
+                                    onClear = { pendingClear = item },
+                                )
+                                if (index < uiState.items.size - 1) {
+                                    SettingsRowDivider()
                                 }
                             }
                         }
@@ -243,11 +224,8 @@ private fun CacheItemRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = if (item.isDirectory) Icons.Filled.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(26.dp),
+        SettingsIconTile(
+            icon = if (item.isDirectory) Icons.Filled.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
         )
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f).padding(end = SettingsRowTrailingGap)) {

@@ -238,7 +238,7 @@ fun ThemeScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(NiExtraColors.current.surfaceLevel2)
                     .padding(16.dp),
             )

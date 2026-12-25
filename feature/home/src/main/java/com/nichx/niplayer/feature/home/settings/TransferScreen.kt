@@ -229,7 +229,7 @@ private fun UploadManagerTab(viewModel: UploadManagerViewModel) {
             contentPadding = PaddingValues(
                 start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(uploads, key = { it.task.id }) { item ->
                 UploadTaskCard(
@@ -258,7 +258,7 @@ private fun UploadTaskCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(NiExtraColors.current.surfaceLevel2)
             .padding(12.dp),
     ) {
@@ -268,8 +268,7 @@ private fun UploadTaskCard(
         ) {
             Text(
                 text = task.fileName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

@@ -1,21 +1,26 @@
 package com.nichx.niplayer.feature.home.settings
 
 import com.nichx.niplayer.feature.home.R
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -42,8 +46,6 @@ import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.NiDialogItemRow
 import com.nichx.niplayer.designsystem.components.NiInfoDialog
 import com.nichx.niplayer.designsystem.components.NiListItemDialog
-import com.nichx.niplayer.designsystem.components.NiScaffold
-import com.nichx.niplayer.designsystem.components.NiTopBar
 
 /**
  * 媒体库设置页：收纳与“播放器”语义无关的媒体库/文件浏览设置。
@@ -80,234 +82,225 @@ fun MediaLibrarySettingsScreen(
     var showGenerationModeDialog by remember { mutableStateOf(false) }
     var configDialogLibId by remember { mutableStateOf<Int?>(null) }
 
-    NiScaffold(
-        topBar = {
-            NiTopBar(
-                title = stringResource(R.string.media_library_settings_title),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
+    SettingsPage(
+        title = stringResource(R.string.media_library_settings_title),
+        onBack = onBack,
+    ) {
+        SettingsGroupSection(
+            title = stringResource(R.string.player_thumbnail_title),
+        ) {
+            SettingSwitchRow(
+                icon = Icons.Filled.Wallpaper,
+                label = stringResource(R.string.player_thumbnail_enable),
+                description = stringResource(R.string.player_thumbnail_enable_desc),
+                checked = generateThumbnail,
+                onCheckedChange = {
+                    generateThumbnail = it
+                    ThumbnailSettings.generateThumbnail = it
                 },
             )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            if (generateThumbnail) {
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    icon = Icons.Filled.Movie,
+                    label = stringResource(R.string.player_thumbnail_video),
+                    description = stringResource(R.string.player_thumbnail_video_desc),
+                    checked = generateForVideo,
+                    onCheckedChange = {
+                        generateForVideo = it
+                        ThumbnailSettings.generateForVideo = it
+                    },
+                )
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    icon = Icons.Filled.Image,
+                    label = stringResource(R.string.player_thumbnail_image),
+                    description = stringResource(R.string.player_thumbnail_image_desc),
+                    checked = generateForImage,
+                    onCheckedChange = {
+                        generateForImage = it
+                        ThumbnailSettings.generateForImage = it
+                    },
+                )
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    icon = Icons.Filled.MusicNote,
+                    label = stringResource(R.string.player_thumbnail_audio),
+                    description = stringResource(R.string.player_thumbnail_audio_desc),
+                    checked = generateForAudio,
+                    onCheckedChange = {
+                        generateForAudio = it
+                        ThumbnailSettings.generateForAudio = it
+                    },
+                )
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    icon = Icons.Filled.SaveAlt,
+                    label = stringResource(R.string.player_thumbnail_upload),
+                    description = stringResource(R.string.player_thumbnail_upload_desc),
+                    checked = saveInSameDir,
+                    onCheckedChange = {
+                        saveInSameDir = it
+                        ThumbnailSettings.saveInSameDir = it
+                    },
+                )
+                SettingsRowDivider()
+                SettingSwitchRow(
+                    icon = Icons.Filled.Sync,
+                    label = stringResource(R.string.player_thumbnail_update_on_exit),
+                    description = stringResource(R.string.player_thumbnail_update_on_exit_desc),
+                    checked = updateOnExit,
+                    onCheckedChange = {
+                        updateOnExit = it
+                        ThumbnailSettings.updateOnExit = it
+                    },
+                )
+                SettingsRowDivider()
+                SettingClickRow(
+                    icon = Icons.Filled.Schedule,
+                    label = stringResource(R.string.player_thumbnail_timing),
+                    value = stringResource(generationMode.labelRes),
+                    onClick = { showGenerationModeDialog = true },
+                )
+                SettingsRowDivider()
+                SettingClickRow(
+                    icon = Icons.Filled.Tune,
+                    label = stringResource(R.string.player_thumbnail_frame),
+                    value = stringResource(framePosition.labelRes),
+                    onClick = { showFramePositionDialog = true },
+                )
+            }
+        }
+
+        SettingsGroupSection(
+            title = stringResource(R.string.player_storage_thumbnail_title),
+            action = {
+                IconButton(onClick = { showStorageHelpDialog = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = stringResource(R.string.lrcapi_help),
+                        tint = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
         ) {
-            Spacer(Modifier.height(padding.calculateTopPadding()))
-
-            SettingsGroupSection(
-                title = stringResource(R.string.player_thumbnail_title),
-                icon = Icons.Filled.Wallpaper,
-                iconBg = Color(0xFF00ACC1),
-            ) {
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_thumbnail_enable),
-                    description = stringResource(R.string.player_thumbnail_enable_desc),
-                    checked = generateThumbnail,
-                    onCheckedChange = {
-                        generateThumbnail = it
-                        ThumbnailSettings.generateThumbnail = it
-                    },
-                )
-                if (generateThumbnail) {
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingSwitchRow(
-                        label = stringResource(R.string.player_thumbnail_video),
-                        description = stringResource(R.string.player_thumbnail_video_desc),
-                        checked = generateForVideo,
-                        onCheckedChange = {
-                            generateForVideo = it
-                            ThumbnailSettings.generateForVideo = it
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingSwitchRow(
-                        label = stringResource(R.string.player_thumbnail_image),
-                        description = stringResource(R.string.player_thumbnail_image_desc),
-                        checked = generateForImage,
-                        onCheckedChange = {
-                            generateForImage = it
-                            ThumbnailSettings.generateForImage = it
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingSwitchRow(
-                        label = stringResource(R.string.player_thumbnail_audio),
-                        description = stringResource(R.string.player_thumbnail_audio_desc),
-                        checked = generateForAudio,
-                        onCheckedChange = {
-                            generateForAudio = it
-                            ThumbnailSettings.generateForAudio = it
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingSwitchRow(
-                        label = stringResource(R.string.player_thumbnail_upload),
-                        description = stringResource(R.string.player_thumbnail_upload_desc),
-                        checked = saveInSameDir,
-                        onCheckedChange = {
-                            saveInSameDir = it
-                            ThumbnailSettings.saveInSameDir = it
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingSwitchRow(
-                        label = stringResource(R.string.player_thumbnail_update_on_exit),
-                        description = stringResource(R.string.player_thumbnail_update_on_exit_desc),
-                        checked = updateOnExit,
-                        onCheckedChange = {
-                            updateOnExit = it
-                            ThumbnailSettings.updateOnExit = it
-                        },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingClickRow(
-                        label = stringResource(R.string.player_thumbnail_timing),
-                        value = stringResource(generationMode.labelRes),
-                        onClick = { showGenerationModeDialog = true },
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    SettingClickRow(
-                        label = stringResource(R.string.player_thumbnail_frame),
-                        value = stringResource(framePosition.labelRes),
-                        onClick = { showFramePositionDialog = true },
-                    )
+            val libraries by viewModel.libraries.collectAsStateWithLifecycle()
+            val displayLibraries = remember(libraries) {
+                libraries.filter { lib ->
+                    // 仅远程存储需要按源配置：回写/生成时机针对服务器过度读取（封控）设计，
+                    // 本地与 SAF 无服务器可回写，且无读取风险，自动生成本地缩略图即可
+                    lib.mediaType == MediaType.SMB_SERVER || lib.mediaType == MediaType.WEBDAV_SERVER
                 }
             }
-
-            SettingsGroupSection(
-                title = stringResource(R.string.player_storage_thumbnail_title),
-                icon = Icons.Filled.CloudQueue,
-                iconBg = Color(0xFF546E7A),
-                action = {
-                    IconButton(onClick = { showStorageHelpDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Filled.Info,
-                            contentDescription = stringResource(R.string.lrcapi_help),
-                            tint = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(18.dp),
-                        )
+            if (displayLibraries.isEmpty()) {
+                SettingInfoRow(
+                    icon = Icons.Filled.CloudQueue,
+                    label = stringResource(R.string.player_storage_remote_empty),
+                    value = stringResource(R.string.player_storage_remote_empty_value),
+                )
+            } else {
+                displayLibraries.forEachIndexed { index, lib ->
+                    val typeLabel = when (lib.mediaType) {
+                        MediaType.SMB_SERVER -> "SMB"
+                        MediaType.WEBDAV_SERVER -> "WebDAV"
+                        MediaType.LOCAL_STORAGE -> stringResource(R.string.storage_type_local)
+                        MediaType.EXTERNAL_STORAGE -> "SAF"
+                        MediaType.OTHER_STORAGE, MediaType.QUICK_ACCESS -> ""
                     }
+                    val libMode = ThumbnailSettings.getLibraryGenerationMode(lib.id)
+                    val libWriteBack = ThumbnailSettings.getLibraryWriteBack(lib.id)
+                    val summary = buildString {
+                        append(libMode?.let { stringResource(it.labelRes) }
+                            ?: stringResource(R.string.thumbnail_default))
+                        when (libWriteBack) {
+                            true -> append(stringResource(R.string.thumbnail_wb_on))
+                            false -> append(stringResource(R.string.thumbnail_wb_off))
+                            null -> {}
+                        }
+                    }
+                    SettingClickRow(
+                        icon = Icons.Filled.Storage,
+                        label = lib.displayName,
+                        value = summary,
+                        description = typeLabel,
+                        onClick = { configDialogLibId = lib.id },
+                    )
+                    if (index < displayLibraries.size - 1) {
+                        SettingsRowDivider()
+                    }
+                }
+            }
+        }
+
+        SettingsGroupSection(
+            title = stringResource(R.string.player_browser_title),
+        ) {
+            SettingSwitchRow(
+                icon = Icons.Filled.FilterAlt,
+                label = stringResource(R.string.player_media_only),
+                description = stringResource(R.string.player_media_only_desc),
+                checked = showOnlyMediaFiles,
+                onCheckedChange = {
+                    showOnlyMediaFiles = it
+                    FileBrowserSettings.showOnlyMediaFiles = it
                 },
-            ) {
-                val libraries by viewModel.libraries.collectAsStateWithLifecycle()
-                val displayLibraries = remember(libraries) {
-                    libraries.filter { lib ->
-                        // 仅远程存储需要按源配置：回写/生成时机针对服务器过度读取（封控）设计，
-                        // 本地与 SAF 无服务器可回写，且无读取风险，自动生成本地缩略图即可
-                        lib.mediaType == MediaType.SMB_SERVER || lib.mediaType == MediaType.WEBDAV_SERVER
-                    }
-                }
-                if (displayLibraries.isEmpty()) {
-                    SettingInfoRow(
-                        label = stringResource(R.string.player_storage_remote_empty),
-                        value = stringResource(R.string.player_storage_remote_empty_value),
-                    )
-                } else {
-                    displayLibraries.forEachIndexed { index, lib ->
-                        val typeLabel = when (lib.mediaType) {
-                            MediaType.SMB_SERVER -> "SMB"
-                            MediaType.WEBDAV_SERVER -> "WebDAV"
-                            MediaType.LOCAL_STORAGE -> stringResource(R.string.storage_type_local)
-                            MediaType.EXTERNAL_STORAGE -> "SAF"
-                            MediaType.OTHER_STORAGE, MediaType.QUICK_ACCESS -> ""
-                        }
-                        val libMode = ThumbnailSettings.getLibraryGenerationMode(lib.id)
-                        val libWriteBack = ThumbnailSettings.getLibraryWriteBack(lib.id)
-                        val summary = buildString {
-                            append(libMode?.let { stringResource(it.labelRes) }
-                                ?: stringResource(R.string.thumbnail_default))
-                            when (libWriteBack) {
-                                true -> append(stringResource(R.string.thumbnail_wb_on))
-                                false -> append(stringResource(R.string.thumbnail_wb_off))
-                                null -> {}
-                            }
-                        }
-                        SettingClickRow(
-                            label = lib.displayName,
-                            value = summary,
-                            description = typeLabel,
-                            onClick = { configDialogLibId = lib.id },
-                        )
-                        if (index < displayLibraries.size - 1) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 56.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            )
-                        }
-                    }
-                }
-            }
-
-            SettingsGroupSection(
-                title = stringResource(R.string.player_browser_title),
-                icon = Icons.Filled.FolderOpen,
-                iconBg = Color(0xFF43A047),
-            ) {
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_media_only),
-                    description = stringResource(R.string.player_media_only_desc),
-                    checked = showOnlyMediaFiles,
-                    onCheckedChange = {
-                        showOnlyMediaFiles = it
-                        FileBrowserSettings.showOnlyMediaFiles = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_show_hidden),
-                    description = stringResource(R.string.player_show_hidden_desc),
-                    checked = showHiddenFiles,
-                    onCheckedChange = {
-                        showHiddenFiles = it
-                        FileBrowserSettings.showHiddenFiles = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_hide_thumb_folder),
-                    description = stringResource(R.string.player_hide_thumb_folder_desc),
-                    checked = hideThumbFolder,
-                    onCheckedChange = {
-                        hideThumbFolder = it
-                        FileBrowserSettings.hideThumbFolder = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_hide_no_media_folders),
-                    description = stringResource(R.string.player_hide_no_media_folders_desc),
-                    checked = hideNoMediaFolders,
-                    onCheckedChange = {
-                        hideNoMediaFolders = it
-                        FileBrowserSettings.hideNoMediaFolders = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_show_type_badge),
-                    description = stringResource(R.string.player_show_type_badge_desc),
-                    checked = showFileTypeBadge,
-                    onCheckedChange = {
-                        showFileTypeBadge = it
-                        FileBrowserSettings.showFileTypeBadge = it
-                    },
-                )
-                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SettingSwitchRow(
-                    label = stringResource(R.string.player_show_size_badge),
-                    description = stringResource(R.string.player_show_size_badge_desc),
-                    checked = showFileSizeBadge,
-                    onCheckedChange = {
-                        showFileSizeBadge = it
-                        FileBrowserSettings.showFileSizeBadge = it
-                    },
-                )
-            }
-            Spacer(Modifier.height(padding.calculateBottomPadding()))
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Visibility,
+                label = stringResource(R.string.player_show_hidden),
+                description = stringResource(R.string.player_show_hidden_desc),
+                checked = showHiddenFiles,
+                onCheckedChange = {
+                    showHiddenFiles = it
+                    FileBrowserSettings.showHiddenFiles = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.FolderOff,
+                label = stringResource(R.string.player_hide_thumb_folder),
+                description = stringResource(R.string.player_hide_thumb_folder_desc),
+                checked = hideThumbFolder,
+                onCheckedChange = {
+                    hideThumbFolder = it
+                    FileBrowserSettings.hideThumbFolder = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Folder,
+                label = stringResource(R.string.player_hide_no_media_folders),
+                description = stringResource(R.string.player_hide_no_media_folders_desc),
+                checked = hideNoMediaFolders,
+                onCheckedChange = {
+                    hideNoMediaFolders = it
+                    FileBrowserSettings.hideNoMediaFolders = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Label,
+                label = stringResource(R.string.player_show_type_badge),
+                description = stringResource(R.string.player_show_type_badge_desc),
+                checked = showFileTypeBadge,
+                onCheckedChange = {
+                    showFileTypeBadge = it
+                    FileBrowserSettings.showFileTypeBadge = it
+                },
+            )
+            SettingsRowDivider()
+            SettingSwitchRow(
+                icon = Icons.Filled.Storage,
+                label = stringResource(R.string.player_show_size_badge),
+                description = stringResource(R.string.player_show_size_badge_desc),
+                checked = showFileSizeBadge,
+                onCheckedChange = {
+                    showFileSizeBadge = it
+                    FileBrowserSettings.showFileSizeBadge = it
+                },
+            )
         }
     }
 

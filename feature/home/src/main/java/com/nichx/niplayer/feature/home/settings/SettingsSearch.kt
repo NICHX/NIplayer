@@ -26,3 +26,20 @@ fun filterSettingsSearchRecords(query: String, records: List<SettingsSearchRecor
         tokens.all { haystack.contains(it) }
     }
 }
+
+/**
+ * 搜索相关性评分（越小越靠前）：标题完全一致 < 标题前缀 < 标题包含 < 仅别名/说明命中。
+ *
+ * 用于搜索结果排序：用户输入「均衡器」时，标题就是「均衡器」的设置项应排在
+ * 仅在别名里提到均衡器的页面之前。
+ */
+fun settingsSearchScore(query: String, record: SettingsSearchRecord): Int {
+    val q = query.trim().lowercase()
+    val title = record.title.lowercase()
+    return when {
+        title == q -> 0
+        title.startsWith(q) -> 1
+        title.contains(q) -> 2
+        else -> 3
+    }
+}
