@@ -97,6 +97,7 @@ private fun decodeNeedleBitmap(context: Context): Bitmap =
  * @param drawShadow 是否绘制碟面投影。跟手换片时唱片会滑出唱盘，投影交由固定的
  *   [VinylPlatter] 单独绘制，本层需传 `false`，否则会「影子跟着唱片跑」。
  * @param labelTitle 无封面时中心那张手写纸贴纸上要写的内容（通常传当前曲目文件名）。
+ * @param motionCoverUrl 当前曲目的 Apple 动态封面地址；仅当前唱片传入，邻居/旧页必须为 null。
  */
 @Composable
 fun VinylRecordPlayer(
@@ -106,6 +107,7 @@ fun VinylRecordPlayer(
     needleSpace: Boolean = true,
     drawShadow: Boolean = true,
     labelTitle: String = "",
+    motionCoverUrl: String? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -256,6 +258,21 @@ fun VinylRecordPlayer(
                         }
                         .clip(CircleShape),
                     contentScale = ContentScale.Crop,
+                )
+            }
+            // Apple 动态封面：叠在静态封面上，跟着唱片一起旋转并裁成圆形
+            if (motionCoverUrl != null) {
+                MotionCoverVideo(
+                    url = motionCoverUrl,
+                    modifier = Modifier
+                        .size(coverSizeDp)
+                        .graphicsLayer {
+                            rotationZ = discRotation
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            clip = true
+                            shape = CircleShape
+                        }
+                        .clip(CircleShape),
                 )
             }
         }

@@ -310,12 +310,10 @@ internal fun PortraitLayout(
     // 浅色极光：前景由白色切换成深墨色（顶栏 / 控件 / 歌名 / 歌词 / 进度条统一跟随）
     val appleLight = isAppleSkeleton && applePalette.isLight
     val appleInk = if (appleLight) ChromeDarkInk else Color.White
-    val appleLyricsTheme = if (appleLight) {
-        // 深色文字在浅底上不需要白字辉光，去掉光晕保持干净
-        AppleLyrics.copy(glowAlphaPerFocus = 0f, glow = null)
-    } else {
-        baseTheme.lyrics
-    }
+    // 歌词墨色略软一档：浅底深字不顶满，避免「太实、太深」
+    val appleLyricsInk = if (appleLight) ChromeDarkInk.copy(alpha = 0.9f) else Color.White
+    // 歌词已统一移除辉光，浅/深极光共用同一套 Apple 歌词主题
+    val appleLyricsTheme = baseTheme.lyrics
     val theme = if (appleLight) {
         baseTheme.copy(
             chrome = baseTheme.chrome.copy(tint = ChromeTint.DARK_ON_LIGHT),
@@ -646,8 +644,8 @@ internal fun PortraitLayout(
                             maxVisibleLines = Int.MAX_VALUE,
                             modifier = Modifier.fillMaxSize(),
                             theme = appleLyricsTheme,
-                            accentColor = appleInk,
-                            whiteTextColor = appleInk,
+                            accentColor = appleLyricsInk,
+                            whiteTextColor = appleLyricsInk,
                             isPlaying = isPlaying,
                             perChar = perCharLyrics,
                             amllEffects = amllLyricEffects,
@@ -952,8 +950,8 @@ internal fun PortraitLayout(
                                 // 简约封面用自己的歌词口径：居中、字号几乎齐平、层次只由颜色给出
                                 theme = if (isAppleSkeleton) appleLyricsTheme else theme.lyrics,
                                 // 简约封面：歌词高亮跟着封面强调色走，与封面页同一套配色
-                                accentColor = if (isAppleSkeleton) appleInk else accent,
-                                whiteTextColor = appleInk,
+                                accentColor = if (isAppleSkeleton) appleLyricsInk else accent,
+                                whiteTextColor = appleLyricsInk,
                                 isPlaying = isPlaying,
                                 perChar = perCharLyrics,
                                 amllEffects = amllLyricEffects,
@@ -1257,11 +1255,15 @@ internal fun PortraitLayout(
                             ) { pageIndex ->
                                 // 按页下标取封面：滑出中的旧唱片仍显示自己的封面（见 coverForPage）
                                 val pageCover = coverForPage(pageIndex)
+                                // 动态封面只属于当前曲目：旧页/邻居页不能误播当前曲目的视频
+                                val pageMotionUrl =
+                                    if (pageIndex == currentIndex) LocalMotionCoverUrl.current else null
                                 when (style) {
                                     AudioPlayerStyle.GLASS -> CoverCard(
                                         coverData = pageCover,
                                         labelTitle = titleForPage(pageIndex),
                                         modifier = Modifier.fillMaxSize(),
+                                        motionCoverUrl = pageMotionUrl,
                                     )
                                     AudioPlayerStyle.APPLE_MUSIC,
                                     AudioPlayerStyle.VINYL,
@@ -1272,6 +1274,7 @@ internal fun PortraitLayout(
                                         modifier = Modifier.fillMaxSize(),
                                         // 投影由固定的 VinylPlatter 画（见上）；唱片自带影子会跟着滑走
                                         drawShadow = false,
+                                        motionCoverUrl = pageMotionUrl,
                                     )
                                 }
                             }
@@ -1529,11 +1532,9 @@ internal fun LandscapeLayout(
     }
     val landscapeAppleLight = isAppleSkeleton && landscapePalette.isLight
     val landscapeAppleInk = if (landscapeAppleLight) ChromeDarkInk else Color.White
-    val landscapeLyricsTheme = if (landscapeAppleLight) {
-        AppleLyrics.copy(glowAlphaPerFocus = 0f, glow = null)
-    } else {
-        baseTheme.lyrics
-    }
+    val landscapeAppleLyricsInk =
+        if (landscapeAppleLight) ChromeDarkInk.copy(alpha = 0.9f) else Color.White
+    val landscapeLyricsTheme = baseTheme.lyrics
     val theme = if (landscapeAppleLight) {
         baseTheme.copy(
             chrome = baseTheme.chrome.copy(tint = ChromeTint.DARK_ON_LIGHT),
@@ -1647,6 +1648,7 @@ internal fun LandscapeLayout(
                     modifier = Modifier
                         .fillMaxHeight(0.86f)
                         .aspectRatio(1f),
+                    motionCoverUrl = LocalMotionCoverUrl.current,
                 )
                 else -> VinylRecordPlayer(
                     coverData = coverPath,
@@ -1656,6 +1658,7 @@ internal fun LandscapeLayout(
                         .fillMaxHeight(0.78f)
                         .aspectRatio(1f),
                     needleSpace = false,
+                    motionCoverUrl = LocalMotionCoverUrl.current,
                 )
             }
         }
@@ -1765,8 +1768,8 @@ internal fun LandscapeLayout(
                         },
                         modifier = Modifier.fillMaxSize(),
                         theme = landscapeLyricsTheme,
-                        accentColor = if (isAppleSkeleton) landscapeAppleInk else landscapeAccent,
-                        whiteTextColor = landscapeAppleInk,
+                        accentColor = if (isAppleSkeleton) landscapeAppleLyricsInk else landscapeAccent,
+                        whiteTextColor = landscapeAppleLyricsInk,
                         isPlaying = isPlaying,
                         perChar = landscapePerCharLyrics,
                         amllEffects = landscapeAmllLyricEffects,

@@ -1,29 +1,25 @@
 package com.nichx.niplayer.feature.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,24 +38,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import coil3.compose.AsyncImage
 import com.nichx.niplayer.designsystem.components.NiAdaptiveContentColors
 import com.nichx.niplayer.designsystem.components.NiGlassOverlay
 import com.nichx.niplayer.designsystem.components.NiGlassOverlayKind
 import com.nichx.niplayer.designsystem.components.NiGlassOverlayRequest
-import com.nichx.niplayer.designsystem.components.NiTextField
-import com.nichx.niplayer.designsystem.components.NiTextFieldDefaults
 import com.nichx.niplayer.designsystem.components.rememberNiAdaptiveContentColors
 import com.nichx.niplayer.network.lyrics.LyricCandidate
 import com.nichx.niplayer.network.lyrics.LyricProvider
@@ -116,8 +106,9 @@ private fun LyricSearchSheetContent(
     val palette = rememberNiAdaptiveContentColors(forceDarkSurface = forceDarkSurface)
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // 以初始查询词为 key：切歌（含面板打开期间自动切歌）后输入框同步更新为新曲目的查询词
-    var query by remember(viewModel.initialQuery) { mutableStateOf(viewModel.initialQuery) }
+    // 以初始歌名/歌手为 key：切歌（含面板打开期间自动切歌）后输入框同步更新为新曲目的查询词
+    var title by remember(viewModel.initialTitle) { mutableStateOf(viewModel.initialTitle) }
+    var artist by remember(viewModel.initialArtist) { mutableStateOf(viewModel.initialArtist) }
     var previewCandidate by remember { mutableStateOf<LyricCandidate?>(null) }
 
     DisposableEffect(Unit) {
@@ -164,7 +155,14 @@ private fun LyricSearchSheetContent(
 
     val submit: () -> Unit = {
         keyboard?.hide()
-        viewModel.search(query)
+        viewModel.search(title, artist, uiState.selectedProvider)
+    }
+    val providerTabs = remember(uiState.availableProviders) {
+        listOf<LyricProvider?>(null) + uiState.availableProviders
+    }
+    val selectedTabIndex = providerTabs.indexOf(uiState.selectedProvider).coerceAtLeast(0)
+    val tabLabels = providerTabs.map { provider ->
+        provider?.let { providerLabel(it) } ?: stringResource(R.string.player_search_all_sources)
     }
 
     Column(
@@ -172,69 +170,57 @@ private fun LyricSearchSheetContent(
             .fillMaxWidth()
             .padding(bottom = 16.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.player_lyric_search_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = submit,
-                enabled = !uiState.isSearching && query.isNotBlank(),
-            ) {
-                if (uiState.isSearching) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = palette.accent,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = stringResource(R.string.player_lyric_search_action),
-                        tint = if (query.isNotBlank()) palette.accent else palette.textSecondary.copy(alpha = 0.5f),
-                    )
-                }
-            }
-        }
-
-        NiTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            placeholder = stringResource(R.string.player_lyric_search_placeholder),
-            trailingIcon = {
-                IconButton(onClick = submit, enabled = !uiState.isSearching && query.isNotBlank()) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = stringResource(R.string.player_lyric_search_action),
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { submit() }),
-            colors = lyricSearchTextFieldColors(palette),
+        SearchSheetHeader(
+            title = stringResource(R.string.player_lyric_search_title),
+            subtitle = viewModel.initialTrackLabel
+                .takeIf { it.isNotBlank() }
+                ?.let { stringResource(R.string.player_lyric_search_subtitle, it) },
+            palette = palette,
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        SearchQueryFields(
+            title = title,
+            artist = artist,
+            onTitleChange = { title = it },
+            onArtistChange = { artist = it },
+            palette = palette,
+            onSearch = submit,
+        )
+
+        Spacer(Modifier.size(12.dp))
+
+        SearchPillTabs(
+            labels = tabLabels,
+            selectedIndex = selectedTabIndex,
+            onSelect = { index ->
+                keyboard?.hide()
+                viewModel.search(title, artist, providerTabs.getOrNull(index))
+            },
+            palette = palette,
+        )
+
+        Spacer(Modifier.size(12.dp))
+
+        val hint = uiState.selectedProvider?.let { provider ->
+            stringResource(R.string.player_lyric_search_source_hint, providerLabel(provider))
+        } ?: stringResource(R.string.player_lyric_search_all_hint)
+        SearchHintBar(
+            hint = hint,
+            searching = uiState.isSearching,
+            searchEnabled = (title.isNotBlank() || artist.isNotBlank()) && !uiState.isSearching,
+            onSearch = submit,
+            palette = palette,
+        )
 
         uiState.error?.let { error ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(palette.errorBackground)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = error,
@@ -245,69 +231,43 @@ private fun LyricSearchSheetContent(
             }
         }
 
+        Spacer(Modifier.size(6.dp))
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp),
+                .heightIn(max = 420.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             itemsIndexed(
                 items = uiState.candidates,
                 // 用「稳定 ID + 下标」兜底：即便上游出现重复条目也不会触发 key 冲突崩溃
                 key = { index, candidate -> "${candidate.id}#$index" },
-            ) { index, candidate ->
+            ) { _, candidate ->
                 LyricCandidateRow(
                     candidate = candidate,
                     palette = palette,
                     onClick = { viewModel.apply(candidate) },
                     onPreview = { previewCandidate = candidate },
                 )
-                if (index < uiState.candidates.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        thickness = 0.5.dp,
-                        color = palette.divider,
-                    )
-                }
             }
 
             if (uiState.candidates.isEmpty() && !uiState.isSearching && uiState.error == null) {
                 item {
-                    Text(
+                    SearchEmptyHint(
                         text = if (uiState.hasSearched) {
                             stringResource(R.string.player_lyric_search_empty)
                         } else {
                             stringResource(R.string.player_lyric_search_hint)
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 48.dp),
+                        palette = palette,
                     )
                 }
             }
         }
     }
-
 }
-
-@Composable
-private fun lyricSearchTextFieldColors(palette: NiAdaptiveContentColors) = NiTextFieldDefaults.colors(
-    focusedTextColor = palette.textPrimary,
-    unfocusedTextColor = palette.textPrimary,
-    focusedBorderColor = palette.accent,
-    unfocusedBorderColor = palette.textPrimary.copy(alpha = 0.34f),
-    cursorColor = palette.accent,
-    focusedLabelColor = palette.accent,
-    unfocusedLabelColor = palette.textSecondary,
-    focusedPlaceholderColor = palette.textSecondary,
-    unfocusedPlaceholderColor = palette.textSecondary,
-    focusedLeadingIconColor = palette.accent,
-    unfocusedLeadingIconColor = palette.textSecondary,
-    focusedTrailingIconColor = palette.accent,
-    unfocusedTrailingIconColor = palette.textSecondary,
-)
 
 @Composable
 private fun LyricCandidateRow(
@@ -316,102 +276,72 @@ private fun LyricCandidateRow(
     onClick: () -> Unit,
     onPreview: () -> Unit,
 ) {
-    val primary = palette.accent
-    val onPrimary = palette.onAccent
     val title = candidate.title.ifBlank { stringResource(R.string.player_lyric_search_unknown) }
     val subtitle = listOfNotNull(
         candidate.artist.takeIf { it.isNotBlank() },
         candidate.album?.takeIf { it.isNotBlank() },
     ).joinToString(" · ")
     val wordTimed = hasWordTimingLyrics(candidate.lyrics)
+    val shape = RoundedCornerShape(16.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
+            .background(palette.metaBackground.copy(alpha = 0.55f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!candidate.coverUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = candidate.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.metaBackground),
-            )
-            Spacer(Modifier.size(12.dp))
-        }
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (candidate.isBestMatch) FontWeight.Bold else FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                // 最佳匹配不用评分数字，只留一个小圆点作为视觉提示
                 if (candidate.isBestMatch) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(primary)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.player_lyric_search_best),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = onPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onPreview,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Visibility,
-                        contentDescription = stringResource(R.string.player_lyric_preview),
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(18.dp),
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent),
                     )
                 }
-            }
-            if (subtitle.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary,
-                    maxLines = 2,
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            if (subtitle.isNotEmpty()) {
+                Spacer(Modifier.size(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.size(7.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                LyricMetaBadge(text = providerLabel(candidate.provider), palette = palette)
-                LyricMetaBadge(
+                SearchBadge(text = providerLabel(candidate.provider), palette = palette)
+                SearchBadge(
                     text = stringResource(
-                        if (wordTimed) R.string.player_lyric_word_timed else R.string.player_lyric_line_timed,
+                        if (wordTimed) R.string.player_lyric_badge_word else R.string.player_lyric_badge_line,
                     ),
                     palette = palette,
                     highlight = wordTimed,
                 )
                 if (!candidate.translation.isNullOrBlank()) {
-                    LyricMetaBadge(
+                    SearchBadge(
                         text = stringResource(R.string.player_lyric_search_has_translation),
                         palette = palette,
                     )
@@ -419,40 +349,23 @@ private fun LyricCandidateRow(
                 candidate.durationMs?.takeIf { it > 0L }?.let { duration ->
                     Text(
                         text = formatDuration(duration),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = palette.textTertiary,
                     )
                 }
             }
         }
-    }
-}
-
-/** 来源 / 译文等元信息徽标：浅底 + 细描边 + 高不透明度文字，避免在半透明玻璃上发虚。 */
-@Composable
-private fun LyricMetaBadge(
-    text: String,
-    palette: NiAdaptiveContentColors,
-    highlight: Boolean = false,
-) {
-    val shape = RoundedCornerShape(6.dp)
-    val background = if (highlight) palette.accent.copy(alpha = 0.18f) else palette.metaBackground
-    val border = if (highlight) palette.accent.copy(alpha = 0.5f) else palette.metaBorder
-    val textColor = if (highlight) palette.accent else palette.textPrimary.copy(alpha = 0.92f)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(background)
-            .border(0.5.dp, border, shape)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = textColor,
-            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-        )
+        IconButton(
+            onClick = onPreview,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Visibility,
+                contentDescription = stringResource(R.string.player_lyric_preview),
+                tint = palette.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

@@ -795,11 +795,18 @@
     <string name="player_lyric_per_char_desc">Highlight the current line character by character as it plays: lyrics with per-character timestamps (.nilyric / enhanced LRC) are exact, plain LRC is estimated from the line duration</string>
     <!-- Lyric translation toggle (original + translation at the same timestamp) -->
     <string name="player_lyric_amll">AMLL word effects</string>
-    <string name="player_lyric_amll_desc">Adds breathing scale and glow pulse to the current word-highlighted line</string>
+    <string name="player_lyric_amll_desc">Slightly enlarges the current word-highlighted line (no breathing scale or glow)</string>
     <string name="player_auto_motion_cover">Auto-apply motion covers</string>
     <string name="player_auto_motion_cover_desc">Automatically search Apple Music and apply a matching animated cover when a track starts (requires network). Tracks with a restored default or manually chosen static cover are skipped.</string>
     <string name="player_apple_aurora_always_dark">Keep aurora background dark</string>
     <string name="player_apple_aurora_always_dark_desc">Always use the dark aurora for every track. When off, light covers switch to a light aurora with dark text while dark covers stay dark.</string>
+    <string name="player_audio_crossfade">Track crossfade</string>
+    <string name="player_audio_crossfade_desc">Fade out the previous track and fade in the next when switching tracks; turn off to switch instantly</string>
+    <string name="player_usb_bit_perfect">USB exclusive / Bit-perfect</string>
+    <string name="player_usb_bit_perfect_unsupported_android">Requires Android 14 or newer to request bit-perfect mixing (unsupported on this device)</string>
+    <string name="player_usb_bit_perfect_no_device">No USB audio output detected; applies automatically once a USB DAC is connected</string>
+    <string name="player_usb_bit_perfect_unsupported_device">%1$s is connected, but it does not advertise bit-perfect mixer attributes</string>
+    <string name="player_usb_bit_perfect_active_desc">%1$s · %2$s connected; requests bit-perfect mixing and bypasses software effects such as the equalizer</string>
     <string name="player_lyric_translation">Show translation</string>
     <string name="player_lyric_translation_desc">Show the translation line under the original when lyrics include one (original + translation at the same timestamp); turn off to show only the original</string>
     <string name="player_remember_audio_progress">Remember audio playback position</string>

@@ -44,6 +44,8 @@ object PlayerSettings {
     private const val KEY_LYRIC_AMLL_EFFECTS = "player_lyric_amll_effects"
     private const val KEY_AUTO_MOTION_COVER = "player_auto_motion_cover"
     private const val KEY_APPLE_AURORA_ALWAYS_DARK = "player_apple_aurora_always_dark"
+    private const val KEY_AUDIO_CROSSFADE = "player_audio_crossfade"
+    private const val KEY_USB_BIT_PERFECT = "player_usb_bit_perfect"
     private const val KEY_LYRIC_PROVIDER_PREFIX = "player_lyric_provider_"
 
     /** 缩放模式索引：适应（Contain）。 */
@@ -120,6 +122,25 @@ object PlayerSettings {
     var appleAuroraAlwaysDarkEnabled: Boolean
         get() = mmkv.decodeBool(KEY_APPLE_AURORA_ALWAYS_DARK, false)
         set(value) { mmkv.encode(KEY_APPLE_AURORA_ALWAYS_DARK, value) }
+
+    /**
+     * 切歌过渡混音（淡出旧曲 + 淡入新曲）开关。默认 **true**。
+     *
+     * 关闭后切歌立即切换音量，不做渐变。
+     */
+    var audioCrossfadeEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_AUDIO_CROSSFADE, true)
+        set(value) { mmkv.encode(KEY_AUDIO_CROSSFADE, value) }
+
+    /**
+     * USB 独占 / bit-perfect 输出开关。默认 **false**。
+     *
+     * 开启后在 Android 14+ 且连接支持 bit-perfect 混音属性的 USB 音频设备时，
+     * 优先请求系统绕过混音/重采样，并自动旁路软件均衡器等音效。
+     */
+    var usbBitPerfectEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_USB_BIT_PERFECT, false)
+        set(value) { mmkv.encode(KEY_USB_BIT_PERFECT, value) }
 
     /** 指定歌词来源是否启用（默认全部启用）。 */
     fun isLyricProviderEnabled(providerName: String): Boolean =

@@ -94,32 +94,6 @@ internal interface LyricsDistanceCurve {
 }
 
 /**
- * 已唱字符的**荧光**（字自己发光）；`null` 表示该主题不发光（黑胶就是）。
- *
- * 这是「光带」的替代方案 —— 光带那套（切薄条做竖向柔化、把擦除位置从文本坐标换算到行坐标、
- * 离屏图层 + DstIn）又重又难调，而荧光只要给「已唱」那一层的文字样式加一个 shadow：
- * 它天然**只作用于已唱的部分**（那一层本来就按擦除裁切），于是荧光跟着唱词走，
- * 关掉「逐字歌词高亮」时那一层不排，荧光也就没有了。
- *
- * 强度与半径要分深色 / 浅色两档：
- *
- * - **深色**：封面取色时强调色被重映射到亮档（感知亮度 0.44~0.62），亮字配亮晕才是「发光」，
- *   可以给足；
- * - **浅色**：强调色被重映射到暗档（0.26~0.42），此时「发光的晕」其实是一圈**暗晕** ——
- *   在浅底上给到 0.85 会读成一块脏影子、还会把字糊粗，所以强度与半径都收一档。
- *
- * ⚠️ [blurDark] / [blurLight] 最终会喂给 `Shadow.blurRadius`，而它的单位是**像素**不是 dp ——
- * 早前写 `9f` 在 3x 屏上只有 3dp，所以「荧光太弱」。这里按 dp 给、使用处再换算成 px。
- */
-@Immutable
-internal data class LyricsGlow(
-    val alphaDark: Float,
-    val alphaLight: Float,
-    val blurDark: Dp,
-    val blurLight: Dp,
-)
-
-/**
  * 歌词页的主题描述。三套主题各一个实例：见 [AppleLyrics] / [VinylLyrics] / [GlassLyrics]。
  *
  * 设计规则：**只放「三套主题共有的同一概念」**。歌词页的状态机 —— 滚动跟随、浏览打断、
@@ -152,23 +126,12 @@ internal data class LyricsTheme(
      * 逐字铺色由 `accentColor` 参与。
      */
     val whiteText: Boolean,
-    /** 当前句光晕强度系数（最终 alpha = focus × 该值）。0 表示不发光。 */
-    val glowAlphaPerFocus: Float,
-    /**
-     * 当前句光晕的模糊半径（**像素**，直接喂给 `Shadow.blurRadius`）。
-     *
-     * Apple 14、黑胶 12：Apple 的辉光是纯白大字的附加层，可以散得更开；
-     * 黑胶的光晕贴着主题色，收紧一档才不会糊住笔画。
-     */
-    val glowBlurRadiusPx: Float,
-    /** 已唱字符的荧光（仅简约封面）；null = 该主题不用荧光。 */
-    val glow: LyricsGlow?,
 
     // ---- 距离映射 ----
     val distanceCurve: LyricsDistanceCurve,
 
     // ---- 行为开关 ----
-    /** 焦点行的轻微放大比例（最终 scale = 1 + focus × 该值）。黑胶 0.05，其余 0。 */
+    /** 当前句的静态轻微放大比例（scale = 1 + 该值）；不做过渡缩放 / 呼吸缩放。 */
     val focusScaleAmount: Float,
     /** 是否在文字下方铺一层「主题色底衬（上下渐隐）」。只有黑胶需要（见 `LyricsView` 的说明）。 */
     val vignette: Boolean,
@@ -197,17 +160,9 @@ internal val AppleLyrics = LyricsTheme(
     focusFraction = 0.34f,
     textAlign = TextAlign.Start,
     whiteText = true,
-    glowAlphaPerFocus = 0.62f,
-    glowBlurRadiusPx = 14f,
-    // 逐字铺色的「荧光」：晕跟着唱词走（替代原先的「逐字抬升」——整字刚性上浮会露出台阶）
-    glow = LyricsGlow(
-        alphaDark = 0.80f,
-        alphaLight = 0.45f,
-        blurDark = 9.dp,
-        blurLight = 7.dp,
-    ),
     distanceCurve = LyricsDistanceCurve.Apple,
-    focusScaleAmount = 0f,
+    // 当前句静态轻微放大（不再叠加辉光，避免文字糊成一团）
+    focusScaleAmount = 0.03f,
     vignette = false,
     cascadeChase = true,
     interlude = true,
@@ -224,11 +179,8 @@ internal val VinylLyrics = LyricsTheme(
     focusFraction = 0.5f,
     textAlign = TextAlign.Center,
     whiteText = false,
-    glowAlphaPerFocus = 0.55f,
-    glowBlurRadiusPx = 12f,
-    glow = null,
     distanceCurve = LyricsDistanceCurve.Vinyl,
-    focusScaleAmount = 0.05f,
+    focusScaleAmount = 0.04f,
     vignette = true,
     cascadeChase = false,
     interlude = false,
@@ -245,17 +197,9 @@ internal val GlassLyrics = LyricsTheme(
     focusFraction = 0.5f,
     textAlign = TextAlign.Center,
     whiteText = false,
-    // 当前句不发光：层次交给颜色，这里恒 0（见 distanceCurve 的说明）
-    glowAlphaPerFocus = 0f,
-    glowBlurRadiusPx = 12f,
-    glow = LyricsGlow(
-        alphaDark = 0.85f,
-        alphaLight = 0.50f,
-        blurDark = 8.dp,
-        blurLight = 6.dp,
-    ),
     distanceCurve = LyricsDistanceCurve.Glass,
-    focusScaleAmount = 0f,
+    // 当前句静态轻微放大，形成「聚光」焦点（不发光）
+    focusScaleAmount = 0.03f,
     vignette = false,
     cascadeChase = false,
     interlude = false,

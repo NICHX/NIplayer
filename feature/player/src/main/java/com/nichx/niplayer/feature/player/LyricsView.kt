@@ -76,9 +76,14 @@ private const val TRANSLATION_FONT_RATIO = 0.62f
 /** 译文行行高相对其自身字号的倍数。 */
 private const val TRANSLATION_LINE_HEIGHT_RATIO = 1.4f
 
-/** AMLL 逐字特效：呼吸缩放幅度（当前句最大放大比例）与辉光增幅。 */
-private const val AMLL_SCALE_BOOST = 0.018f
-private const val AMLL_GLOW_BOOST = 0.45f
+/** AMLL 逐字特效：当前句在主题基础上额外增加的静态放大比例（不再做呼吸缩放 / 辉光）。 */
+private const val AMLL_EXTRA_SCALE = 0.012f
+
+/** 歌词基础文字透明度：避免纯黑 / 纯白「太实」，保留柔和的层次感。 */
+private const val LYRIC_SOFT_ALPHA = 0.84f
+
+/** 已唱 / 高亮文字透明度：略高于基础文字，但不顶满。 */
+private const val LYRIC_SUNG_ALPHA = 0.94f
 
 /** 译文行不透明度相对主歌词行 alpha 的比例（比主歌词更淡）。 */
 private const val TRANSLATION_ALPHA_RATIO = 0.72f
@@ -212,7 +217,7 @@ internal fun LyricsView(
     isPlaying: Boolean = false,
     /** 「逐字歌词高亮」开关：关掉后当前句整句同色，既不逐字铺色也不发光。 */
     perChar: Boolean = true,
-    /** AMLL 风格逐字特效：当前句呼吸缩放 + 辉光脉动（仅在逐字高亮且播放中生效）。 */
+    /** AMLL 逐字特效：当前句静态轻微放大强调（不做呼吸缩放与辉光）。 */
     amllEffects: Boolean = false,
     /** 「显示翻译」开关：关掉后带译文的歌词也只显示原文。 */
     showTranslation: Boolean = true,
@@ -553,28 +558,16 @@ private fun LyricRowItem(
         label = "lyricFocus",
     )
     // 透明度与模糊都只由「距离 + 焦点」决定：整句共享一套（长句多行不会各行不同）。
-    // 三套主题三种口径：Apple 压得最狠 + 模糊；黑胶平缓 + 光晕 + 轻微放大；
-    // 简约封面只做很轻的淡出，层次交给颜色。
+    // 三套主题三种口径：Apple 压得最狠 + 模糊；黑胶平缓；简约封面只做很轻的淡出，层次交给颜色。
     val alpha = theme.distanceCurve.opacity(lineDistance, focus)
-    // AMLL 风格特效：当前句正在逐字唱时叠加呼吸缩放与辉光脉动
-    val amllActive = amllEffects && perChar && isCurrent && isPlaying
-    val amllInfinite = rememberInfiniteTransition(label = "amllLyric")
-    val amllPulse by amllInfinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "amllPulse",
-    )
-    val amllBreath = if (amllActive) amllPulse else 0f
-    // 光晕与放大是黑胶的语言（Apple 另有白色辉光）；简约封面两者都不用
-    val glowAlpha = focus * theme.glowAlphaPerFocus * (if (amllActive) 1f + AMLL_GLOW_BOOST * amllBreath else 1f)
     val blurAmount = theme.distanceCurve.blurDp(lineDistance, focus).dp
 
-    // 焦点行的轻微放大：graphicsLayer 只影响绘制、不触发重新布局，避免滚动抖动
-    val focusScale = 1f + focus * theme.focusScaleAmount + focus * AMLL_SCALE_BOOST * amllBreath
+    // 焦点行的轻微放大：只做静态比例（不做过渡缩放 / 呼吸缩放，避免整行「缩放效果」）
+    val focusScale = if (isCurrent) {
+        1f + theme.focusScaleAmount + (if (amllEffects) AMLL_EXTRA_SCALE else 0f)
+    } else {
+        1f
+    }
 
     // 逐行追赶：焦点下方的行先**抵消掉列表的滚动**（视觉上留在原地），再按距离依次抬升归位。
     // 越靠下等得越久 —— 这就是「下方歌词逐行抬升」。只有相邻向前的换句才会让 generation 变化，
@@ -608,31 +601,11 @@ private fun LyricRowItem(
         enabled = perChar && isCurrent,
     )
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    // 三段几何（已唱完 / 正在唱 / 未唱）只算一次，两层共用
-    // 荧光强度与半径：只在简约封面用，深色 / 浅色各一档（见 LyricsGlow 的说明）。
-    // 名字带 glass 前缀：上面那个 glowAlpha 是另两套主题的当前句光晕，别撞。
-    val glassGlowDark = NiExtraColors.current.isDark
-    val glassGlowAlpha = (theme.glow?.let {
-        if (glassGlowDark) it.alphaDark else it.alphaLight
-    } ?: 0f) * (if (amllActive) 1f + AMLL_GLOW_BOOST * amllBreath else 1f)
-    val glowPx = theme.glow?.let {
-        with(density) {
-            (if (glassGlowDark) it.blurDark else it.blurLight).toPx()
-        }
-    } ?: 0f
-    // 已唱到第几个字。单独派生一个 Int：`SungSplit` 不是 data class，直接读它的 value
-    // 每帧都会得到一个「新对象」，整行会被带着每帧重组。
-    val glowBoundary by remember(layoutResult, perCharFraction) {
-        derivedStateOf {
-            val length = layoutResult?.layoutInput?.text?.length ?: 0
-            (perCharFraction.value * length).toInt().coerceIn(0, length)
-        }
-    }
-    // glow 区域给荧光层用
-    val sungSplit = remember(layoutResult, perCharFraction, glowPx) {
+    // 已唱边界几何（供羽化扫光遮罩使用）
+    val sungSplit = remember(layoutResult, perCharFraction) {
         derivedStateOf {
             layoutResult?.let {
-                buildSungSplit(it, perCharFraction.value, glowRadiusPx = glowPx)
+                buildSungSplit(it, perCharFraction.value)
             }
         }
     }
@@ -659,46 +632,26 @@ private fun LyricRowItem(
                 .fillMaxWidth()
                 // 只用位移/缩放的图层不会分配离屏缓冲；两个值都在绘制阶段读，不触发重组。
                 .graphicsLayer {
-                    // 缩放只用于黑胶主题（focusScaleAmount 为 0 时不进这条分支）
-                    if (theme.focusScaleAmount > 0f) {
-                        scaleX = focusScale
-                        scaleY = focusScale
-                    }
+                    // 静态轻微放大：仅当前句按主题比例放大，不做过渡缩放 / 呼吸脉冲
+                    scaleX = focusScale
+                    scaleY = focusScale
                     // 逐行追赶：把「列表已经滚掉的距离」按追赶进度抵消掉
                     translationY = cascade.distance.value * (1f - chase.value)
                 },
         ) {
-        // 主歌词三层（荧光 / 未唱 / 已唱）叠在同一 Box 内；译文另起一行排在下方
+        // 主歌词两层（未唱 / 已唱）叠在同一 Box 内；译文另起一行排在下方
         Box(modifier = Modifier.fillMaxWidth()) {
         val textStyle = when {
             theme.whiteText -> MaterialTheme.typography.titleLarge.copy(
                 fontSize = MaterialTheme.typography.titleLarge.fontSize * scale * fontBoost,
                 lineHeight = MaterialTheme.typography.titleLarge.lineHeight * scale * fontBoost,
                 fontWeight = FontWeight.ExtraBold,
-                shadow = if (glowAlpha > 0f) {
-                    Shadow(
-                        color = whiteTextColor.copy(alpha = glowAlpha),
-                        blurRadius = theme.glowBlurRadiusPx,
-                    )
-                } else {
-                    null
-                },
             )
             isCurrent -> MaterialTheme.typography.titleLarge.copy(
                 fontSize = MaterialTheme.typography.titleLarge.fontSize * scale * fontBoost,
                 lineHeight = MaterialTheme.typography.titleLarge.lineHeight * scale * fontBoost,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = letterSpacing,
-                // 当前句的柔和光晕：用主题色，让「正在唱」的那句从背景里浮起来
-                // （简约封面不发光：glowAlpha 恒为 0，这里自然拿到 null）
-                shadow = if (glowAlpha > 0f) {
-                    Shadow(
-                        color = highlightColor.copy(alpha = glowAlpha),
-                        blurRadius = theme.glowBlurRadiusPx,
-                    )
-                } else {
-                    null
-                },
             )
             else -> MaterialTheme.typography.titleLarge.copy(
                 // 与当前句共用同一 lineHeight（= 声明行高 × fontBoost），故行距均匀；
@@ -735,48 +688,27 @@ private fun LyricRowItem(
         // 区分 —— 未唱 0.45、已唱 1.0（与原来按词上色的口径一致）；另两套用「正文色 → 强调色」。
         val highlightActive = perChar && isCurrent
         val unsungColor = if (theme.whiteText) {
-            whiteTextColor.copy(alpha = 0.45f)
+            whiteTextColor.copy(alpha = whiteTextColor.alpha * 0.45f)
         } else {
-            normalColor.copy(alpha = alpha)
+            normalColor.copy(alpha = alpha * LYRIC_SOFT_ALPHA)
         }
         val sungColor = if (theme.whiteText) {
-            whiteTextColor
+            whiteTextColor.copy(alpha = whiteTextColor.alpha * LYRIC_SUNG_ALPHA)
         } else {
-            highlightColor.copy(alpha = alpha)
-        }
-        // 荧光层**垫在最下面**：它的裁切范围比已唱区外扩了一圈，扩出来的那点会落到未唱区，
-        // 正好被下面的底层文字盖住 —— 既让首尾两个字的晕完整，又不会露出半个字。
-        if (highlightActive && theme.glow != null) {
-            // 荧光颜色：whiteText 主题（Apple）跟随前景色；其余用强调色
-            val glowShadowColor = if (theme.whiteText) whiteTextColor else accentColor
-            // 已唱段不透明（发光）、未唱段透明（不发光）：扩出去的那圈里紧邻的未唱字就不会跟着亮
-            Text(
-                text = remember(text, glowBoundary) { lyricGlowText(text, glowBoundary) },
-                style = textStyle.copy(
-                    shadow = Shadow(
-                        color = glowShadowColor.copy(alpha = glassGlowAlpha),
-                        blurRadius = glowPx,
-                    ),
-                ),
-                color = sungColor,
-                textAlign = theme.textAlign,
-                maxLines = Int.MAX_VALUE,
-                overflow = TextOverflow.Clip,
-                modifier = textModifier.perCharGlow { sungSplit.value },
-            )
+            highlightColor.copy(alpha = alpha * LYRIC_SUNG_ALPHA)
         }
         Text(
             text = text,
             style = textStyle,
-            // Apple 用统一的纯白大字（靠透明度/模糊分层），其它风格用主题色的层级
+            // Apple 用统一的浅色/深墨色大字（靠透明度/模糊分层），其它风格用主题色的层级
             color = if (highlightActive) {
                 unsungColor
             } else if (theme.whiteText) {
-                whiteTextColor.copy(alpha = alpha)
+                whiteTextColor.copy(alpha = whiteTextColor.alpha * alpha)
             } else if (isCurrent) {
-                highlightColor.copy(alpha = alpha)
+                highlightColor.copy(alpha = alpha * LYRIC_SUNG_ALPHA)
             } else {
-                normalColor.copy(alpha = alpha)
+                normalColor.copy(alpha = alpha * LYRIC_SOFT_ALPHA)
             },
             textAlign = theme.textAlign,
             // 整句完整折行显示，绝不截断
@@ -788,14 +720,8 @@ private fun LyricRowItem(
             } else {
                 null
             },
-            // 底层只画未唱区：与上层「已唱区」互补，两层不重叠 —— 半透明色才不会被叠两次
-            modifier = textModifier.then(
-                if (highlightActive) {
-                    Modifier.perCharUnsung { sungSplit.value }
-                } else {
-                    Modifier
-                },
-            ),
+            // 底层整句画未唱色；上层「已唱」带羽化边缘叠在其上，边界处自然过渡成光带
+            modifier = textModifier,
         )
         if (highlightActive) {
             Text(
@@ -844,9 +770,9 @@ private fun LyricRowItem(
                     letterSpacing = letterSpacing,
                 ),
                 color = if (theme.whiteText) {
-                    whiteTextColor.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO)
+                    whiteTextColor.copy(alpha = whiteTextColor.alpha * alpha * TRANSLATION_ALPHA_RATIO)
                 } else {
-                    normalColor.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO)
+                    normalColor.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO * LYRIC_SOFT_ALPHA)
                 },
                 textAlign = theme.textAlign,
                 maxLines = Int.MAX_VALUE,

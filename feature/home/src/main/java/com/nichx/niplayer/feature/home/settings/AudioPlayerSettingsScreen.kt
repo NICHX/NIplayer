@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.network.lyrics.LyricProvider
+import com.nichx.niplayer.player.kernel.audio.queryUsbBitPerfectSupport
 import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.NiListItemDialog
 import com.nichx.niplayer.designsystem.components.NiScaffold
@@ -57,10 +58,12 @@ import kotlinx.coroutines.withContext
  * - **外观**：音频播放器外观样式、逐字歌词高亮开关、显示翻译开关、生成封面字体
  *
  * @param onBack 返回回调
+ * @param onUsbBitPerfectChanged USB 独占开关变化后通知播放器应用（播放器实例在 :feature:player，本模块不依赖它）
  */
 @Composable
 fun AudioPlayerSettingsScreen(
     onBack: () -> Unit = {},
+    onUsbBitPerfectChanged: () -> Unit = {},
 ) {
     var rememberAudioProgress by remember { mutableStateOf(PlayerSettings.rememberAudioProgress) }
     var minMinutes by remember { mutableStateOf(PlayerSettings.audioProgressMinDurationMinutes) }
@@ -70,6 +73,8 @@ fun AudioPlayerSettingsScreen(
     var lyricAmllEffects by remember { mutableStateOf(PlayerSettings.lyricAmllEffectsEnabled) }
     var autoMotionCover by remember { mutableStateOf(PlayerSettings.autoMotionCoverEnabled) }
     var appleAuroraAlwaysDark by remember { mutableStateOf(PlayerSettings.appleAuroraAlwaysDarkEnabled) }
+    var audioCrossfade by remember { mutableStateOf(PlayerSettings.audioCrossfadeEnabled) }
+    var usbBitPerfect by remember { mutableStateOf(PlayerSettings.usbBitPerfectEnabled) }
     var lyricProviders by remember {
         mutableStateOf(LyricProvider.entries.associateWith { PlayerSettings.isLyricProviderEnabled(it.name) })
     }
@@ -81,6 +86,7 @@ fun AudioPlayerSettingsScreen(
     // 导入时会被复制到应用私有目录（见 CoverLabelFontStore）。
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val usbBitPerfectSupport = remember { queryUsbBitPerfectSupport(context) }
     var coverFontName by remember { mutableStateOf(PlayerSettings.coverLabelFontName) }
     var coverFontRejected by remember { mutableStateOf(false) }
     val pickCoverFont = rememberLauncherForActivityResult(
@@ -142,6 +148,27 @@ fun AudioPlayerSettingsScreen(
                     onCheckedChange = {
                         pitchPreservation = it
                         PlayerSettings.pitchPreservationEnabled = it
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_audio_crossfade),
+                    description = stringResource(R.string.player_audio_crossfade_desc),
+                    checked = audioCrossfade,
+                    onCheckedChange = {
+                        audioCrossfade = it
+                        PlayerSettings.audioCrossfadeEnabled = it
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_usb_bit_perfect),
+                    description = usbBitPerfectDescription(usbBitPerfectSupport.apiSupported, usbBitPerfectSupport.usbDeviceName, usbBitPerfectSupport.bitPerfectFormat),
+                    checked = usbBitPerfect,
+                    onCheckedChange = {
+                        usbBitPerfect = it
+                        PlayerSettings.usbBitPerfectEnabled = it
+                        onUsbBitPerfectChanged()
                     },
                 )
             }
@@ -304,6 +331,18 @@ fun AudioPlayerSettingsScreen(
                 },
         )
     }
+}
+
+@Composable
+private fun usbBitPerfectDescription(
+    apiSupported: Boolean,
+    deviceName: String?,
+    format: String?,
+): String = when {
+    !apiSupported -> stringResource(R.string.player_usb_bit_perfect_unsupported_android)
+    deviceName == null -> stringResource(R.string.player_usb_bit_perfect_no_device)
+    format == null -> stringResource(R.string.player_usb_bit_perfect_unsupported_device, deviceName)
+    else -> stringResource(R.string.player_usb_bit_perfect_active_desc, deviceName, format)
 }
 
 @Composable

@@ -46,7 +46,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -82,14 +81,6 @@ private val GlassCreditsHeadHeight = 30.dp + 6.dp + 19.dp
 
 /** 信息栈里「当前歌词」一行占的高度（含它上方的留白）。与 [GlassLyricFontSize] 的行高同步。 */
 private val GlassCreditsLyricHeight = 47.dp + 27.dp
-
-/** 已唱字符的荧光：与歌词页同一口径（见 theme/LyricsTheme.kt 里 LyricsGlow 的说明）。 */
-private const val GlassGlowAlphaDark = 0.85f
-private const val GlassGlowAlphaLight = 0.50f
-
-/** ⚠️ `Shadow.blurRadius` 是像素，不是 dp —— 按 dp 给再换算。 */
-private val GlassGlowBlurDark = 8.dp
-private val GlassGlowBlurLight = 6.dp
 
 /** 封面页当前歌词的字号 / 行高。 */
 private val GlassLyricFontSize = 19.sp
@@ -301,24 +292,10 @@ private fun GlassCurrentLyricLine(
         enabled = perChar,
     )
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    // 三段几何（已唱完 / 正在唱 / 未唱）只算一次，两层共用
-    // 荧光强度与半径：深色 / 浅色各一档（浅色下强调色偏暗，「发光」会读成脏影子）
-    val glowIsDark = NiExtraColors.current.isDark
-    val glowAlpha = if (glowIsDark) GlassGlowAlphaDark else GlassGlowAlphaLight
-    val glowPx = with(LocalDensity.current) {
-        (if (glowIsDark) GlassGlowBlurDark else GlassGlowBlurLight).toPx()
-    }
-    // 已唱到第几个字（单独派生 Int：SungSplit 不是 data class，读它的 value 会每帧重组）
-    val glowBoundary by remember(layoutResult, fraction) {
-        derivedStateOf {
-            val length = layoutResult?.layoutInput?.text?.length ?: 0
-            (fraction.value * length).toInt().coerceIn(0, length)
-        }
-    }
-    val sungSplit = remember(layoutResult, fraction, glowPx) {
+    val sungSplit = remember(layoutResult, fraction) {
         derivedStateOf {
             layoutResult?.let {
-                buildSungSplit(it, fraction.value, glowRadiusPx = glowPx)
+                buildSungSplit(it, fraction.value)
             }
         }
     }
@@ -329,32 +306,13 @@ private fun GlassCurrentLyricLine(
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.1.sp,
     )
-    val unsungColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
+    val unsungColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
     // 两层都必须 wrapContent（不能 fillMaxWidth）：裁切起点是「文字左边缘」，
     // 文本框一旦被撑满整宽，居中的歌词会从屏幕左边开始擦、先亮一大片空白。
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        // 荧光层垫在最下面（裁切范围外扩一圈，扩出来的部分被底层文字盖住）
-        if (perChar) {
-            Text(
-                text = remember(line.text, glowBoundary) {
-                    lyricGlowText(line.text, glowBoundary)
-                },
-                style = style.copy(
-                    shadow = Shadow(
-                        color = accent.copy(alpha = glowAlpha),
-                        blurRadius = glowPx,
-                    ),
-                ),
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.perCharGlow { sungSplit.value },
-            )
-        }
         Text(
             text = line.text,
             style = style,
@@ -363,18 +321,14 @@ private fun GlassCurrentLyricLine(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             onTextLayout = { layoutResult = it },
-            // 底层只画未唱区：已唱的字被抬起后原位会空出来，照常画整句会留下影子
-            modifier = if (perChar) {
-                Modifier.perCharUnsung { sungSplit.value }
-            } else {
-                Modifier
-            },
+            // 底层整句画未唱色；上层「已唱」带羽化边缘叠在其上
+            modifier = Modifier,
         )
         if (perChar) {
             Text(
                 text = line.text,
                 style = style,
-                color = accent,
+                color = accent.copy(alpha = 0.92f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

@@ -29,14 +29,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** 调色板切换时的交叉淡入时长（ms）。 */
 private const val PALETTE_FADE_MS = 720
 
-/** 流光网格尺寸（很小：GPU 放大即可，无需整屏模糊）。 */
-private const val FLOW_MESH_WIDTH = 32
-private const val FLOW_MESH_HEIGHT = 68
+/**
+ * 流光网格尺寸。
+ *
+ * 32×68 放大到整屏时一个网格像素约 30+dp，丝带边缘会看出锯齿/台阶；
+ * 提到 64×136（约 8700 像素，30fps 下 CPU 合成仍很轻）配合平滑边缘即可消除。
+ */
+private const val FLOW_MESH_WIDTH = 64
+private const val FLOW_MESH_HEIGHT = 136
 
 /** 流光帧间隔（ms）：约 30fps，够顺滑又不常驻满帧。 */
 private const val FLOW_FRAME_INTERVAL_MS = 33L
@@ -72,7 +78,7 @@ private const val FLOW_PHASE_PERIOD = 25.132742f
  *
  * 做法：把 9 个取色结果当作 9 个缓慢巡游的色源，在**很小的网格位图**上按「径向权重叠加 +
  * 两层正弦域扭曲」逐像素合成，再整体放大铺满屏幕——扭曲使色彩被"携带"着流动，而不是原地呼吸。
- * 网格只有 32×68，CPU 合成很便宜，也**不需要整屏模糊**。
+ * 网格 64×136，CPU 合成仍然很轻，也**不需要整屏模糊**。
  *
  * 几个必须守住的点：
  * - **双缓冲**：正在被 `setPixels` 写的那张不会被画，避免半帧撕裂；
@@ -119,6 +125,9 @@ private fun FlowingLightLayer(
     // 本次「入场」是否已经启动过流动（同一页面内暂停/恢复不重复等待）
     val flowStarted = remember { booleanArrayOf(false) }
 
+    // 每个调色板只构建一次流动场参数（色源轨道、扭曲、丝带），避免每帧重建 RNG / 列表
+    val field = remember(palette) { buildFlowField(palette) }
+
     // 同步预填第一帧。这里用一次性 scratch，
     // 避免与「上一轮 palette 的动画协程」争用共享的 pixels / centers 数组。
     val bitmaps = remember(palette) {
@@ -131,7 +140,7 @@ private fun FlowingLightLayer(
                     scratch,
                     FLOW_MESH_WIDTH,
                     FLOW_MESH_HEIGHT,
-                    palette,
+                    field,
                     phaseHolder[0],
                     scratchCentersX,
                     scratchCentersY,
@@ -151,7 +160,7 @@ private fun FlowingLightLayer(
             val writeIndex = frameTick.intValue % 2
             withContext(Dispatchers.Default) {
                 fillFlowingLight(
-                    pixels, FLOW_MESH_WIDTH, FLOW_MESH_HEIGHT, palette, phase, centersX, centersY,
+                    pixels, FLOW_MESH_WIDTH, FLOW_MESH_HEIGHT, field, phase, centersX, centersY,
                 )
                 val bitmap = bitmaps[writeIndex]
                 if (!bitmap.isRecycled) {
@@ -229,7 +238,14 @@ private fun FlowingLightLayer(
 /** 新分层极光：角色化权重色源 + 大色斑 + 高光流带，避免所有颜色等权混成一片。 */
 private const val FLOW_BASE_WEIGHT = 0.14f
 private const val FLOW_BLOB_FALLOFF = 4.2f
-private const val FLOW_RIBBON_THRESHOLD = 0.82f
+
+/**
+ * 高光丝带：用 [FLOW_RIBBON_START]..[FLOW_RIBBON_END] 的柔化区间代替硬阈值。
+ *
+ * 硬阈值会在网格上画出等高线状的硬边，放大后就是用户看到的锯齿；柔和过渡后边缘平滑。
+ */
+private const val FLOW_RIBBON_START = 0.55f
+private const val FLOW_RIBBON_END = 1.0f
 private const val FLOW_RIBBON_WEIGHT = 0.12f
 
 private data class FlowBlob(
@@ -241,16 +257,24 @@ private data class FlowBlob(
     val phaseOffset: Float,
 )
 
-/** 逐像素合成流光场：按角色权重叠加柔光斑块，再经过两层域扭曲。 */
-private fun fillFlowingLight(
-    pixels: IntArray,
-    width: Int,
-    height: Int,
-    palette: AppleArtworkPalette,
-    phase: Float,
-    centersX: FloatArray,
-    centersY: FloatArray,
-) {
+/** 一个调色板对应的固定流动场参数（逐帧只推进 phase，不重复构建）。 */
+private class FlowField(
+    val palette: AppleArtworkPalette,
+    val blobs: List<FlowBlob>,
+    val warpPhase: Float,
+    val warpStrength: Float,
+    val warpAScale: Float,
+    val warpBScale: Float,
+    val warpCScale: Float,
+    val warpDScale: Float,
+    val ribbonX: Float,
+    val ribbonY: Float,
+    val ribbonDir: Float,
+    val ribbonPhase: Float,
+    val diagonalGradient: Boolean,
+)
+
+private fun buildFlowField(palette: AppleArtworkPalette): FlowField {
     val seed = palette.seed
     val rng = java.util.Random(seed.toLong() * 31L + 17L)
     fun seededFloat() = rng.nextFloat() * 6.2831855f
@@ -298,22 +322,41 @@ private fun fillFlowingLight(
             phaseOffset = seededFloat(),
         ),
     )
+    return FlowField(
+        palette = palette,
+        blobs = blobs,
+        warpPhase = seededFloat(),
+        warpStrength = FLOW_WARP * (0.85f + rng.nextFloat() * 0.30f),
+        warpAScale = 2.6f + rng.nextFloat() * 0.8f,
+        warpBScale = 2.2f + rng.nextFloat() * 0.8f,
+        warpCScale = 4.4f + rng.nextFloat() * 1.1f,
+        warpDScale = 5.2f + rng.nextFloat() * 1.2f,
+        ribbonX = 0.8f + rng.nextFloat() * 0.7f,
+        ribbonY = 0.6f + rng.nextFloat() * 0.5f,
+        ribbonDir = if (rng.nextBoolean()) 1f else -1f,
+        ribbonPhase = seededFloat(),
+        diagonalGradient = (seed and 8) != 0,
+    )
+}
+
+/** 逐像素合成流光场：按角色权重叠加柔光斑块，再经过两层域扭曲。 */
+private fun fillFlowingLight(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    field: FlowField,
+    phase: Float,
+    centersX: FloatArray,
+    centersY: FloatArray,
+) {
+    val palette = field.palette
+    val blobs = field.blobs
     for (index in blobs.indices) {
         val blob = blobs[index]
         centersX[index] = 0.5f + blob.radius * 0.9f * sin(phase * blob.orbitX + blob.phaseOffset + index * 1.1f)
         centersY[index] = 0.5f + blob.radius * 0.9f * cos(phase * blob.orbitY + blob.phaseOffset * 0.7f + index * 0.8f)
     }
-    val ribbonPhase = seededFloat()
-    val warpPhase = seededFloat()
-    val warpStrength = FLOW_WARP * (0.85f + rng.nextFloat() * 0.30f)
-    val warpAScale = 2.6f + rng.nextFloat() * 0.8f
-    val warpBScale = 2.2f + rng.nextFloat() * 0.8f
-    val warpCScale = 4.4f + rng.nextFloat() * 1.1f
-    val warpDScale = 5.2f + rng.nextFloat() * 1.2f
-    val ribbonX = 0.8f + rng.nextFloat() * 0.7f
-    val ribbonY = 0.6f + rng.nextFloat() * 0.5f
-    val ribbonDir = if (rng.nextBoolean()) 1f else -1f
-    val diagonalGradient = (seed and 8) != 0
+    val wp = phase + field.warpPhase
     val xDenominator = (width - 1).coerceAtLeast(1).toFloat()
     val yDenominator = (height - 1).coerceAtLeast(1).toFloat()
     var pixelIndex = 0
@@ -322,18 +365,21 @@ private fun fillFlowingLight(
         for (xIndex in 0 until width) {
             val u = xIndex / xDenominator
 
-            val wp = phase + warpPhase
-            val warpX = sin(v * 3.0f + wp) * cos(u * warpAScale - wp * 0.75f) +
-                0.5f * sin((u + v) * warpCScale - wp * 1.25f)
-            val warpY = cos(u * warpBScale - wp) * sin(v * 2.5f + wp * 0.5f) +
-                0.5f * cos((u - v) * warpDScale + wp)
-            var sampleU = u + warpStrength * warpX
-            var sampleV = v + warpStrength * warpY
-            sampleU += warpStrength * 0.3f * sin(sampleV * 6.9f - wp * 1.5f)
-            sampleV += warpStrength * 0.3f * cos(sampleU * 7.3f + wp * 1.5f)
+            val warpX = sin(v * 3.0f + wp) * cos(u * field.warpAScale - wp * 0.75f) +
+                0.5f * sin((u + v) * field.warpCScale - wp * 1.25f)
+            val warpY = cos(u * field.warpBScale - wp) * sin(v * 2.5f + wp * 0.5f) +
+                0.5f * cos((u - v) * field.warpDScale + wp)
+            var sampleU = u + field.warpStrength * warpX
+            var sampleV = v + field.warpStrength * warpY
+            sampleU += field.warpStrength * 0.3f * sin(sampleV * 6.9f - wp * 1.5f)
+            sampleV += field.warpStrength * 0.3f * cos(sampleU * 7.3f + wp * 1.5f)
 
             // 底层：从阴影 → 主色 → 辅色的柔和过渡（部分曲目走斜向，增加构图差异）
-            val gradientT = if (diagonalGradient) sampleU * 0.35f + sampleV * 0.65f else sampleV
+            val gradientT = if (field.diagonalGradient) {
+                sampleU * 0.35f + sampleV * 0.65f
+            } else {
+                sampleV
+            }
             val base = if (gradientT < 0.45f) {
                 lerpColor(palette.shadow, palette.dominant, smoothStep(gradientT / 0.45f))
             } else {
@@ -357,14 +403,16 @@ private fun fillFlowingLight(
                 blue += blob.color.blue * weight
             }
 
-            // 顶层高光流带：让极光有“丝带”感而不是一团均匀雾
+            // 顶层高光流带：让极光有“丝带”感而不是一团均匀雾（柔化边缘，避免等高线锯齿）
             val ribbon = sin(
-                (sampleU * ribbonDir + sampleV * 0.8f) * ribbonX * 2.7f +
-                    sampleV * ribbonY - phase * 1.5f + ribbonPhase,
+                (sampleU * field.ribbonDir + sampleV * 0.8f) * field.ribbonX * 2.7f +
+                    sampleV * field.ribbonY - phase * 1.5f + field.ribbonPhase,
             )
-            if (ribbon > FLOW_RIBBON_THRESHOLD) {
-                val t = (ribbon - FLOW_RIBBON_THRESHOLD) / (1f - FLOW_RIBBON_THRESHOLD)
-                val weight = t * t * FLOW_RIBBON_WEIGHT
+            val ribbonT = smoothStep(
+                (ribbon - FLOW_RIBBON_START) / (FLOW_RIBBON_END - FLOW_RIBBON_START),
+            )
+            if (ribbonT > 0f) {
+                val weight = ribbonT * ribbonT * FLOW_RIBBON_WEIGHT
                 totalWeight += weight
                 red += palette.highlight.red * weight
                 green += palette.highlight.green * weight
@@ -393,6 +441,6 @@ private fun smoothStep(value: Float): Float {
 
 private fun packArgb(red: Float, green: Float, blue: Float): Int =
     (0xFF shl 24) or
-        ((red.coerceIn(0f, 1f) * 255f).toInt() shl 16) or
-        ((green.coerceIn(0f, 1f) * 255f).toInt() shl 8) or
-        (blue.coerceIn(0f, 1f) * 255f).toInt()
+        ((red.coerceIn(0f, 1f) * 255f).roundToInt() shl 16) or
+        ((green.coerceIn(0f, 1f) * 255f).roundToInt() shl 8) or
+        (blue.coerceIn(0f, 1f) * 255f).roundToInt()

@@ -113,6 +113,12 @@ enum class LyricSource(@StringRes val labelRes: Int) {
  */
 private const val LOCAL_COVER_MTIME_SLACK_MS = 5 * 60 * 1000L
 
+/** 切歌过渡混音：旧曲淡出时长（ms）。 */
+private const val CROSSFADE_FADE_OUT_MS = 260L
+
+/** 切歌过渡混音：新曲淡入时长（ms）。 */
+private const val CROSSFADE_FADE_IN_MS = 420L
+
 /**
  * 剥掉封面路径上的 `?t=` cache-buster，得到可直接读文件 / 解码的路径。
  *
@@ -139,6 +145,18 @@ class AudioPlaybackManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     // 专用于 storage.close() 的结构化作用域，避免每次切歌都新建游离 CoroutineScope
     private val closeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** USB 独占 / bit-perfect 控制器：监听 USB 插拔并按设置请求系统 bit-perfect 混音属性。 */
+    private val usbBitPerfectController = UsbBitPerfectController(context)
+    val usbBitPerfectStatus: StateFlow<UsbBitPerfectStatus> = usbBitPerfectController.status
+
+    /** bit-perfect 开启时旁路软件音效链（均衡器/平衡/单声道），避免处理破坏原始采样。 */
+    @Volatile
+    private var usbBitPerfectBypassEffects: Boolean = PlayerSettings.usbBitPerfectEnabled
+
+    init {
+        usbBitPerfectController.start(usbBitPerfectBypassEffects)
+    }
 
     private var currentStorage: com.nichx.niplayer.storage.Storage? = null
 
@@ -502,6 +520,10 @@ class AudioPlaybackManager @Inject constructor(
 
     /** 当前曲目的稳定唯一键（用于判断在线歌词搜索面板是否跨曲目复用）。 */
     internal fun currentTrackUniqueKey(): String? = currentHistory?.uniqueKey
+
+    /** 当前曲目的「歌名 / 歌手」拆分（用于在线歌词、封面搜索面板的初始输入框）。 */
+    internal fun currentLyricSearchIdentity(): MotionSearchIdentity =
+        motionSearchIdentity(title = _currentTitle.value, path = currentHistory?.storagePath)
 
     /**
      * 应用用户选中的在线歌词：持久化到应用目录并立即切换为 [LyricSource.ONLINE]。
@@ -1079,6 +1101,15 @@ class AudioPlaybackManager @Inject constructor(
         audioEffectConfig = audioEffectConfigProvider.current()
     }
 
+    /** 设置页切换「USB 独占 / bit-perfect」后应用到播放链路。 */
+    fun applyUsbBitPerfectSettings() {
+        val enabled = PlayerSettings.usbBitPerfectEnabled
+        usbBitPerfectBypassEffects = enabled
+        usbBitPerfectController.setEnabled(enabled)
+        // 旁路状态会直接影响效果链，立刻刷新一次配置
+        audioEffectConfig = audioEffectConfigProvider.current()
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
@@ -1198,7 +1229,9 @@ class AudioPlaybackManager @Inject constructor(
             .setAudioOutputProvider(
                 SoftwareAudioEffectsProvider(
                     delegate = AudioTrackAudioOutputProvider.Builder(context).build(),
-                    config = { audioEffectConfig },
+                    config = {
+                        if (usbBitPerfectBypassEffects) AudioEffectConfig.DEFAULT else audioEffectConfig
+                    },
                 ),
             )
             .build()
@@ -1350,6 +1383,8 @@ class AudioPlaybackManager @Inject constructor(
         player.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0))
         player.prepare()
         player.play()
+        // 切歌过渡混音：新曲音量从 0 淡入（关闭开关则直接满音量）
+        startFadeInOnPlay()
 
         startService()
     }
@@ -1371,6 +1406,59 @@ class AudioPlaybackManager @Inject constructor(
     fun togglePlayPause() {
         val player = exoPlayer ?: return
         if (player.isPlaying) player.pause() else player.play()
+    }
+
+    /** 音量淡入/淡出任务（切歌过渡混音用）；切歌频繁时旧任务必须作废。 */
+    @Volatile
+    private var volumeFadeJob: Job? = null
+
+    private fun smoothFade(t: Float): Float = t * t * (3f - 2f * t)
+
+    /**
+     * 切歌前淡出当前曲目（[PlayerSettings.audioCrossfadeEnabled] 开启时）。
+     *
+     * 串行步骤用可取消的 `delay`；若淡出过程中播放被暂停则提前停止。
+     */
+    private suspend fun fadeOutForTrackSwitch(player: ExoPlayer) {
+        volumeFadeJob?.cancel()
+        if (!PlayerSettings.audioCrossfadeEnabled) {
+            player.volume = 1f
+            return
+        }
+        if (!player.isPlaying) return
+        val startVolume = player.volume.coerceIn(0f, 1f)
+        if (startVolume <= 0.01f) return
+        val steps = 8
+        val stepMs = CROSSFADE_FADE_OUT_MS / steps
+        for (step in 1..steps) {
+            if (!player.isPlaying) break
+            val t = step / steps.toFloat()
+            player.volume = startVolume * (1f - smoothFade(t))
+            delay(stepMs)
+        }
+        player.volume = 0f
+    }
+
+    /** 新曲起播时从 0 淡入到满音量；关闭开关则立即满音量。 */
+    private fun startFadeInOnPlay() {
+        val player = exoPlayer ?: return
+        volumeFadeJob?.cancel()
+        if (!PlayerSettings.audioCrossfadeEnabled) {
+            player.volume = 1f
+            return
+        }
+        player.volume = 0f
+        volumeFadeJob = scope.launch {
+            val steps = 12
+            val stepMs = CROSSFADE_FADE_IN_MS / steps
+            for (step in 1..steps) {
+                if (exoPlayer !== player) return@launch
+                val t = step / steps.toFloat()
+                player.volume = smoothFade(t)
+                delay(stepMs)
+            }
+            if (exoPlayer === player) player.volume = 1f
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -1474,6 +1562,8 @@ class AudioPlaybackManager @Inject constructor(
                     fileSize = item.fileSize,
                     playlistId = currentHistory?.playlistId,
                 )
+                // 旧曲先淡出，再由 play() 让新曲淡入，听感上是一段连续的过渡
+                exoPlayer?.let { player -> fadeOutForTrackSwitch(player) }
                 play(
                     source = source,
                     title = item.fileName,
@@ -1490,6 +1580,7 @@ class AudioPlaybackManager @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                exoPlayer?.volume = 1f
                 android.util.Log.w(TAG, "switchToIndex($index) failed", e)
                 onPlaybackError?.invoke(context.getString(R.string.player_switch_failed, e.message ?: e::class.simpleName))
                 false
@@ -2010,6 +2101,9 @@ class AudioPlaybackManager @Inject constructor(
     }
 
     fun stopPlayback() {
+        volumeFadeJob?.cancel()
+        volumeFadeJob = null
+        exoPlayer?.volume = 1f
         exoPlayer?.stop()
         _pendingSeekMs = null
         _positionMs.value = 0L
@@ -2038,6 +2132,8 @@ class AudioPlaybackManager @Inject constructor(
     }
 
     fun release() {
+        volumeFadeJob?.cancel()
+        volumeFadeJob = null
         stopService()
         closeStorageAsync()
         exoPlayer?.removeListener(playerListener)

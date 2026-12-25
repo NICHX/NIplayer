@@ -26,6 +26,8 @@ enum class CoverSearchMode {
 
 data class CoverSearchUiState(
     val query: String = "",
+    val queryTitle: String = "",
+    val queryArtist: String = "",
     val mode: CoverSearchMode = CoverSearchMode.STATIC,
     val isSearching: Boolean = false,
     val hasSearched: Boolean = false,
@@ -58,6 +60,16 @@ class CoverSearchViewModel @Inject constructor(
     var initialQuery: String = ""
         private set
 
+    /** 面板打开时的初始歌名 / 歌手（分成两个输入框）。 */
+    var initialTitle: String = ""
+        private set
+    var initialArtist: String = ""
+        private set
+
+    /** 面板标题下方展示的当前曲目名。 */
+    var initialTrackLabel: String = ""
+        private set
+
     private val _uiState = MutableStateFlow(CoverSearchUiState())
     val uiState: StateFlow<CoverSearchUiState> = _uiState.asStateFlow()
 
@@ -69,25 +81,42 @@ class CoverSearchViewModel @Inject constructor(
     private var observeTrackJob: Job? = null
     private var boundTrackKey: String? = null
 
+    private fun keywordOf(title: String, artist: String): String =
+        listOf(title.trim(), artist.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+
     init {
         prepareForCurrentTrack()
     }
 
     fun prepareForCurrentTrack() {
         val trackKey = audioPlaybackManager.currentTrackUniqueKey()
-        val queryInfo = audioPlaybackManager.currentLyricSearchQuery()
-        if (trackKey == boundTrackKey && initialQuery == queryInfo.keyword) return
+        val identity = audioPlaybackManager.currentLyricSearchIdentity()
+        val title = identity.title.ifBlank { identity.alternateTitle.orEmpty() }
+        val artist = identity.artist.ifBlank { identity.alternateArtist.orEmpty() }
+        val keyword = keywordOf(title, artist)
+        if (trackKey == boundTrackKey && initialQuery == keyword) return
         boundTrackKey = trackKey
-        initialQuery = queryInfo.keyword
+        initialQuery = keyword
+        initialTitle = title
+        initialArtist = artist
+        initialTrackLabel = audioPlaybackManager.currentTitle.value
+            .substringAfterLast('/')
+            .substringBeforeLast('.')
+            .ifBlank { title }
         searchJob?.cancel()
         searchJob = null
         motionJob?.cancel()
         motionJob = null
         val previousMode = _uiState.value.mode
         _events.value = null
-        _uiState.value = CoverSearchUiState(query = queryInfo.keyword, mode = previousMode)
-        if (queryInfo.keyword.isNotBlank()) {
-            if (previousMode == CoverSearchMode.MOTION) searchMotion(queryInfo.keyword) else search(queryInfo.keyword)
+        _uiState.value = CoverSearchUiState(
+            query = keyword,
+            queryTitle = title,
+            queryArtist = artist,
+            mode = previousMode,
+        )
+        if (keyword.isNotBlank()) {
+            if (previousMode == CoverSearchMode.MOTION) searchMotion(title, artist) else search(title, artist)
         }
     }
 
@@ -105,9 +134,9 @@ class CoverSearchViewModel @Inject constructor(
         observeTrackJob = null
     }
 
-    fun search(query: String) {
-        val keyword = query.trim()
-        _uiState.update { it.copy(query = query) }
+    fun search(title: String, artist: String) {
+        val keyword = keywordOf(title, artist)
+        _uiState.update { it.copy(query = keyword, queryTitle = title, queryArtist = artist) }
         if (keyword.isEmpty()) return
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
@@ -143,21 +172,23 @@ class CoverSearchViewModel @Inject constructor(
         _events.value = CoverSearchEvent.Applied
     }
 
-    /** 切换静态 / 动态封面页签；动态页首次切换时自动搜索。 */
-    fun setMode(mode: CoverSearchMode) {
+    /** 切换静态 / 动态封面页签；用当前输入框的歌名/歌手，首次切换时自动搜索。 */
+    fun setMode(mode: CoverSearchMode, title: String, artist: String) {
         val state = _uiState.value
         if (state.mode == mode) return
-        _uiState.update { it.copy(mode = mode) }
-        val query = state.query.trim()
-        if (query.isEmpty()) return
-        if (mode == CoverSearchMode.MOTION && !state.motionSearched) searchMotion(query)
-        if (mode == CoverSearchMode.STATIC && !state.hasSearched) search(query)
+        val keyword = keywordOf(title, artist)
+        _uiState.update {
+            it.copy(mode = mode, query = keyword, queryTitle = title, queryArtist = artist)
+        }
+        if (keyword.isEmpty()) return
+        if (mode == CoverSearchMode.MOTION && !state.motionSearched) searchMotion(title, artist)
+        if (mode == CoverSearchMode.STATIC && !state.hasSearched) search(title, artist)
     }
 
     /** 搜索 Apple Music 动态封面专辑。 */
-    fun searchMotion(query: String) {
-        val keyword = query.trim()
-        _uiState.update { it.copy(query = query) }
+    fun searchMotion(title: String, artist: String) {
+        val keyword = keywordOf(title, artist)
+        _uiState.update { it.copy(query = keyword, queryTitle = title, queryArtist = artist) }
         if (keyword.isEmpty()) return
         motionJob?.cancel()
         motionJob = viewModelScope.launch {

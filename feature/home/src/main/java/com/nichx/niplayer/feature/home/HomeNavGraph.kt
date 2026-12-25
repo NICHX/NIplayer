@@ -84,6 +84,7 @@ fun NavGraphBuilder.homeNavGraph(
     onPlayMedia: (isAudio: Boolean) -> Unit,
     onApplyEqualizerToPlayer: () -> Unit,
     onApplyEqualizerLive: () -> Unit,
+    onApplyUsbBitPerfectSettings: () -> Unit = {},
 ) {
     composable(
         route = Routes.Home.ROOT,
@@ -207,7 +208,10 @@ fun NavGraphBuilder.homeNavGraph(
     composable(
         route = Routes.Settings.SETTING_AUDIO,
     ) {
-        AudioPlayerSettingsScreen(onBack = navController.navBack())
+        AudioPlayerSettingsScreen(
+            onBack = navController.navBack(),
+            onUsbBitPerfectChanged = onApplyUsbBitPerfectSettings,
+        )
     }
     composable(
         route = Routes.Settings.MEDIA_LIBRARY,

@@ -3,9 +3,10 @@ package com.nichx.niplayer.feature.player
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.network.lyrics.LyricCandidate
 import com.nichx.niplayer.network.lyrics.LyricProvider
-import com.nichx.niplayer.datastore.PlayerSettings
+import com.nichx.niplayer.network.lyrics.LyricSearchOutcome
 import com.nichx.niplayer.network.lyrics.OnlineLyricsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -24,7 +25,11 @@ import javax.inject.Inject
 /**
  * 在线歌词搜索面板的 UI 状态。
  *
- * @property query 最近一次搜索使用的关键词（面板首次打开时也作为输入框初值）
+ * @property query 最近一次搜索使用的关键词（歌名 + 歌手拼接，用于缓存/展示）
+ * @property queryTitle 歌曲名输入
+ * @property queryArtist 歌手输入（可空）
+ * @property selectedProvider 当前选中的来源（null = 全部来源）
+ * @property availableProviders 已启用、可作为筛选项的来源
  * @property isSearching 是否正在请求
  * @property hasSearched 是否至少完成过一次搜索（用于区分「未搜索」与「无结果」空态）
  * @property candidates 已按匹配度排序的候选
@@ -33,6 +38,10 @@ import javax.inject.Inject
  */
 data class LyricSearchUiState(
     val query: String = "",
+    val queryTitle: String = "",
+    val queryArtist: String = "",
+    val selectedProvider: LyricProvider? = null,
+    val availableProviders: List<LyricProvider> = emptyList(),
     val isSearching: Boolean = false,
     val hasSearched: Boolean = false,
     val candidates: List<LyricCandidate> = emptyList(),
@@ -58,13 +67,18 @@ class LyricSearchViewModel @Inject constructor(
     private val audioPlaybackManager: AudioPlaybackManager,
 ) : ViewModel() {
 
-    /**
-     * 面板本次打开时的初始查询词（由当前曲目文件名 / 标题 / 时长推导）。
-     *
-     * 注意：Hilt ViewModel 绑定在导航返回栈条目上，面板关闭后再次打开会复用同一实例，
-     * 因此必须在每次打开时通过 [prepareForCurrentTrack] 按当前曲目刷新，而不是只在 init 计算一次。
-     */
+    /** 面板本次打开时的初始查询词（由当前曲目文件名 / 标题 / 时长推导）。 */
     var initialQuery: String = ""
+        private set
+
+    /** 面板本次打开时的初始歌名 / 歌手（分成两个输入框）。 */
+    var initialTitle: String = ""
+        private set
+    var initialArtist: String = ""
+        private set
+
+    /** 面板标题下方展示的当前曲目名。 */
+    var initialTrackLabel: String = ""
         private set
 
     private val _uiState = MutableStateFlow(LyricSearchUiState())
@@ -80,6 +94,12 @@ class LyricSearchViewModel @Inject constructor(
 
     /** 面板打开期间对当前曲目变化的监听；面板关闭即取消，避免后台自动发起搜索请求。 */
     private var observeTrackJob: Job? = null
+
+    private fun enabledProviders(): List<LyricProvider> = LyricProvider.entries
+        .filter { PlayerSettings.isLyricProviderEnabled(it.name) }
+
+    private fun keywordOf(title: String, artist: String): String =
+        listOf(title.trim(), artist.trim()).filter { it.isNotEmpty() }.joinToString(" ")
 
     init {
         prepareForCurrentTrack()
@@ -109,31 +129,56 @@ class LyricSearchViewModel @Inject constructor(
      */
     fun prepareForCurrentTrack() {
         val trackKey = audioPlaybackManager.currentTrackUniqueKey()
-        val queryInfo = audioPlaybackManager.currentLyricSearchQuery()
-        if (trackKey == boundTrackKey && initialQuery == queryInfo.keyword) return
+        val identity = audioPlaybackManager.currentLyricSearchIdentity()
+        val title = identity.title.ifBlank { identity.alternateTitle.orEmpty() }
+        val artist = identity.artist.ifBlank { identity.alternateArtist.orEmpty() }
+        val keyword = keywordOf(title, artist)
+        if (trackKey == boundTrackKey && initialQuery == keyword) return
         boundTrackKey = trackKey
-        initialQuery = queryInfo.keyword
+        initialQuery = keyword
+        initialTitle = title
+        initialArtist = artist
+        initialTrackLabel = audioPlaybackManager.currentTitle.value
+            .substringAfterLast('/')
+            .substringBeforeLast('.')
+            .ifBlank { title }
         searchJob?.cancel()
         searchJob = null
         _events.value = null
-        _uiState.value = LyricSearchUiState(query = queryInfo.keyword)
-        if (queryInfo.keyword.isNotBlank()) search(queryInfo.keyword)
+        val providers = enabledProviders()
+        val preservedProvider = _uiState.value.selectedProvider?.takeIf { it in providers }
+        _uiState.value = LyricSearchUiState(
+            query = keyword,
+            queryTitle = title,
+            queryArtist = artist,
+            selectedProvider = preservedProvider,
+            availableProviders = providers,
+        )
+        if (keyword.isNotBlank()) search(title, artist, preservedProvider)
     }
 
-    /** 搜索在线歌词；重复调用会取消上一次未完成的请求。 */
-    fun search(query: String) {
-        val keyword = query.trim()
-        _uiState.update { it.copy(query = query) }
+    /** 搜索在线歌词（歌名 + 歌手）。 */
+    fun search(title: String, artist: String, provider: LyricProvider? = null) {
+        val providers = enabledProviders()
+        val effectiveProvider = provider?.takeIf { it in providers }
+        val keyword = keywordOf(title, artist)
+        _uiState.update {
+            it.copy(
+                query = keyword,
+                queryTitle = title,
+                queryArtist = artist,
+                selectedProvider = effectiveProvider,
+                availableProviders = providers,
+            )
+        }
         if (keyword.isEmpty()) return
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearching = true, error = null) }
             try {
                 val durationMs = audioPlaybackManager.currentLyricSearchQuery().durationMs
-                val enabledProviders = LyricProvider.entries
-                    .filter { PlayerSettings.isLyricProviderEnabled(it.name) }
-                    .toSet()
-                if (enabledProviders.isEmpty()) {
+                val targetProviders = if (effectiveProvider != null) setOf(effectiveProvider) else providers.toSet()
+                if (targetProviders.isEmpty()) {
                     _uiState.update {
                         it.copy(
                             isSearching = false,
@@ -145,8 +190,8 @@ class LyricSearchViewModel @Inject constructor(
                     }
                     return@launch
                 }
-                var lastOutcome: com.nichx.niplayer.network.lyrics.LyricSearchOutcome? = null
-                repository.searchStream(keyword, durationMs, enabledProviders).collect { outcome ->
+                var lastOutcome: LyricSearchOutcome? = null
+                repository.searchStream(keyword, durationMs, targetProviders).collect { outcome ->
                     lastOutcome = outcome
                     // 流式更新：哪个来源先返回就先展示它的候选，不必等最慢来源
                     _uiState.update {
@@ -159,9 +204,9 @@ class LyricSearchViewModel @Inject constructor(
                         )
                     }
                 }
-                val finalOutcome = lastOutcome ?: com.nichx.niplayer.network.lyrics.LyricSearchOutcome(emptyList())
+                val finalOutcome = lastOutcome ?: LyricSearchOutcome(emptyList())
                 val allFailed = finalOutcome.candidates.isEmpty() &&
-                    finalOutcome.failedProviders.size == enabledProviders.size
+                    finalOutcome.failedProviders.size == targetProviders.size
                 _uiState.update {
                     it.copy(
                         isSearching = false,

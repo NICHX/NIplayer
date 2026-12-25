@@ -245,6 +245,7 @@ internal fun CoverCard(
     coverData: Any?,
     modifier: Modifier = Modifier,
     labelTitle: String = "",
+    motionCoverUrl: String? = null,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(CoverCorner)
@@ -278,10 +279,12 @@ internal fun CoverCard(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        MotionCoverVideo(
-            url = LocalMotionCoverUrl.current,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (motionCoverUrl != null) {
+            MotionCoverVideo(
+                url = motionCoverUrl,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 

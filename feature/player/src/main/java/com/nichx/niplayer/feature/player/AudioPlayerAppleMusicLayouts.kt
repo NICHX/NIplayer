@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -91,6 +93,7 @@ import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.nichx.niplayer.designsystem.components.NiGeneratedCoverArt
+import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
 import com.nichx.niplayer.feature.player.theme.ChromeTint
 import com.nichx.niplayer.feature.player.theme.appleInk
 import kotlinx.coroutines.Dispatchers
@@ -315,16 +318,21 @@ internal fun AppleMusicCoverBanner(
 ) {
     val context = LocalContext.current
     val scene = AppleBannerScene(coverData, LocalMotionCoverUrl.current)
+    val reduceMotion = LocalNiReduceMotion.current
     AnimatedContent(
         targetState = scene,
         transitionSpec = {
-            val enter = tween<Float>(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing)
-            val exit = tween<Float>(APPLE_TRACK_FADE_OUT_MS, easing = FastOutSlowInEasing)
-            (
-                fadeIn(enter) + scaleIn(enter, initialScale = 1.05f)
-                ) togetherWith (
-                fadeOut(exit) + scaleOut(exit, targetScale = 0.985f)
-                ) using SizeTransform(clip = false)
+            if (reduceMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                val enter = tween<Float>(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing)
+                val exit = tween<Float>(APPLE_TRACK_FADE_OUT_MS, easing = FastOutSlowInEasing)
+                (
+                    fadeIn(enter) + scaleIn(enter, initialScale = 1.05f)
+                    ) togetherWith (
+                    fadeOut(exit) + scaleOut(exit, targetScale = 0.985f)
+                    ) using SizeTransform(clip = false)
+            }
         },
         modifier = modifier
             .fillMaxWidth()
@@ -538,6 +546,7 @@ internal fun AppleMusicArtwork(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(AppleArtworkCorner)
+    val reduceMotion = LocalNiReduceMotion.current
     // Apple 招牌：暂停时封面回缩，播放时弹回
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.86f,
@@ -564,13 +573,17 @@ internal fun AppleMusicArtwork(
         AnimatedContent(
             targetState = coverData,
             transitionSpec = {
-                val enter = tween<Float>(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing)
-                val exit = tween<Float>(APPLE_TRACK_FADE_OUT_MS, easing = FastOutSlowInEasing)
-                (
-                    fadeIn(enter) + scaleIn(enter, initialScale = 1.04f)
-                    ) togetherWith (
-                    fadeOut(exit) + scaleOut(exit, targetScale = 0.985f)
-                    ) using SizeTransform(clip = false)
+                if (reduceMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val enter = tween<Float>(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing)
+                    val exit = tween<Float>(APPLE_TRACK_FADE_OUT_MS, easing = FastOutSlowInEasing)
+                    (
+                        fadeIn(enter) + scaleIn(enter, initialScale = 1.04f)
+                        ) togetherWith (
+                        fadeOut(exit) + scaleOut(exit, targetScale = 0.985f)
+                        ) using SizeTransform(clip = false)
+                }
             },
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
@@ -588,6 +601,11 @@ internal fun AppleMusicArtwork(
                 Box(modifier = Modifier.fillMaxSize())
             }
         }
+        // Apple 动态封面（横屏方形封面）：叠在静态封面之上
+        MotionCoverVideo(
+            url = LocalMotionCoverUrl.current,
+            modifier = Modifier.fillMaxSize(),
+        )
         // 参考里封面卡带一圈很细的浅色描边（画在图片之上）
         Box(
             modifier = Modifier
@@ -602,6 +620,7 @@ internal fun AppleMusicArtwork(
 internal fun AppleMusicThumbnail(coverData: Any?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(AppleArtworkCorner)
+    val reduceMotion = LocalNiReduceMotion.current
     Box(
         modifier = modifier
             .clip(shape)
@@ -609,7 +628,10 @@ internal fun AppleMusicThumbnail(coverData: Any?, modifier: Modifier = Modifier)
     ) {
         Crossfade(
             targetState = coverData,
-            animationSpec = tween(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing),
+            animationSpec = tween(
+                if (reduceMotion) 0 else APPLE_TRACK_FADE_IN_MS,
+                easing = FastOutSlowInEasing,
+            ),
             modifier = Modifier.fillMaxSize(),
             label = "appleThumbnail",
         ) { cover ->
@@ -645,22 +667,27 @@ internal fun AppleTrackTitle(
     inkColor: Color = Color.White,
 ) {
     // 切歌时歌名/艺术家轻推入淡入，旧内容上移淡出；与封面/背景的交叉淡入同一节奏
+    val reduceMotion = LocalNiReduceMotion.current
     AnimatedContent(
         targetState = title to artist,
         transitionSpec = {
-            (
-                fadeIn(
-                    tween(APPLE_TITLE_FADE_IN_MS, delayMillis = 20, easing = FastOutSlowInEasing),
-                ) + slideInVertically(
-                    tween(APPLE_TITLE_FADE_IN_MS, delayMillis = 20, easing = FastOutSlowInEasing),
-                ) { it / 6 }
-                ) togetherWith (
-                fadeOut(
-                    tween(APPLE_TITLE_FADE_OUT_MS, easing = FastOutSlowInEasing),
-                ) + slideOutVertically(
-                    tween(APPLE_TITLE_FADE_OUT_MS, easing = FastOutSlowInEasing),
-                ) { -it / 8 }
-                ) using SizeTransform(clip = false)
+            if (reduceMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                (
+                    fadeIn(
+                        tween(APPLE_TITLE_FADE_IN_MS, delayMillis = 20, easing = FastOutSlowInEasing),
+                    ) + slideInVertically(
+                        tween(APPLE_TITLE_FADE_IN_MS, delayMillis = 20, easing = FastOutSlowInEasing),
+                    ) { it / 6 }
+                    ) togetherWith (
+                    fadeOut(
+                        tween(APPLE_TITLE_FADE_OUT_MS, easing = FastOutSlowInEasing),
+                    ) + slideOutVertically(
+                        tween(APPLE_TITLE_FADE_OUT_MS, easing = FastOutSlowInEasing),
+                    ) { -it / 8 }
+                    ) using SizeTransform(clip = false)
+            }
         },
         modifier = modifier,
         contentAlignment = Alignment.CenterStart,

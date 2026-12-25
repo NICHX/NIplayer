@@ -14,16 +14,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.flow.collectLatest
 
 /**
@@ -33,7 +31,7 @@ import kotlinx.coroutines.flow.collectLatest
  * 1. [sungFraction]（见 LrcParser.kt）算出「已唱到多少」的比例，有逐字时间戳的精确到词，
  *    普通 LRC 按行时长估算；
  * 2. [rememberLivePosition] 把 1Hz 的播放位置补成连续值（换句、滚动、逐字都吃它）；
- * 3. [perCharSung] / [perCharUnsung] 按比例把文字裁成「已唱 / 未唱」两层，
+ * 3. [perCharSung] 按比例把已唱部分用羽化边缘叠在未唱层之上，
  *    裁切边界取「边界字左缘 + 字宽 × 字内进度」——**连续推进**，不会一个字一个字地跳。
  *
  * 为什么用「两层同款文本 + 上层裁切」而不是给每个字上色：逐字上色只能一个字一个字地跳，
@@ -136,23 +134,20 @@ internal fun rememberSungFraction(
 }
 
 /**
- * 逐字铺色的几何。
+ * 逐字铺色的边界几何（已唱 / 未唱在边界处用羽化遮罩过渡，不再需要裁切路径）。
  *
- * - [sung]：已唱区；
- * - [unsung]：未唱部分；
- * - [glow]：已唱区**向外扩一圈**的区域，专给荧光层用。
- *
- * 为什么要单独给出 [unsung]：已唱 / 未唱是两层同款文本按**同一擦除边界**裁出来的，
- * 两层拼接处要严丝合缝才不会出现缺口或叠色。
- *
- * 为什么 [glow] 要外扩：荧光是「字的晕」，会伸到字外；直接拿已唱区去裁荧光，
- * 最左和最右那个字的晕就会被切出一道竖直的边（用户反馈「像被切断了」）。
- * 向外扩一个晕半径即可，多出来的部分被底层文字盖住，不会露出半个字。
+ * @property boundaryLineTop 边界行的上界（用于保留上方已唱完的整行）
+ * @property boundaryLineBottom 边界行的下界（用于擦除下方未唱行）
+ * @property boundaryX 已唱边界在当前行的横坐标
+ * @property featherPx 边缘羽化宽度（约 0.7 行高）
+ * @property complete 整句已唱完：直接整层绘制，避免末字被渐隐切掉
  */
 internal class SungSplit(
-    val sung: Path,
-    val unsung: Path,
-    val glow: Path,
+    val boundaryLineTop: Float = 0f,
+    val boundaryLineBottom: Float = 0f,
+    val boundaryX: Float = 0f,
+    val featherPx: Float = 0f,
+    val complete: Boolean = false,
 )
 
 /**
@@ -164,7 +159,6 @@ internal class SungSplit(
 internal fun buildSungSplit(
     layout: TextLayoutResult,
     fraction: Float,
-    glowRadiusPx: Float = 0f,
 ): SungSplit? {
     val textLength = layout.layoutInput.text.length
     if (textLength == 0) return null
@@ -179,23 +173,8 @@ internal fun buildSungSplit(
     val lineStepPx = layout.size.height.toFloat() / lineCount
     val topPad = lineStepPx * LYRIC_CLIP_TOP_PAD
     val bottomPad = lineStepPx * LYRIC_CLIP_BOTTOM_PAD
-    // 只有**整段文字**的首行上方 / 末行下方才放到画布外（那里没有别的字，升降部一定完整）；
-    // 折行时中间那些行不能这么放 —— 会连带把下一行的字也点亮。
-    val overshoot = lineStepPx * 6f
     val lastTextLine = lineCount - 1
 
-    fun rectOf(line: Int, left: Float, right: Float): Rect = Rect(
-        left = left,
-        top = if (line == 0) -overshoot else layout.getLineTop(line) - topPad,
-        right = right.coerceAtLeast(left),
-        bottom = if (line == lastTextLine) {
-            layout.size.height.toFloat() + overshoot
-        } else {
-            layout.getLineBottom(line) + bottomPad
-        },
-    )
-
-    val lineLeft = layout.getLineLeft(boundaryLine)
     val lineRight = layout.getLineRight(boundaryLine)
     val charLeft = layout.getHorizontalPosition(boundary, usePrimaryDirection = true)
     val next = boundary + 1
@@ -207,88 +186,75 @@ internal fun buildSungSplit(
     }
     val revealed = charLeft + (charRight - charLeft) * inChar
 
-    val sung = Path()
-    val glow = Path()
-    for (line in 0 until boundaryLine) {
-        val rect = rectOf(line, layout.getLineLeft(line), layout.getLineRight(line))
-        sung.addRect(rect)
-        glow.addRect(rect.inflate(glowRadiusPx))
+    // 柔化推进边缘的遮罩几何：边界行上下界 + 边界横坐标 + 羽化宽度（约 0.7 行高）
+    val rawLineTop = layout.getLineTop(boundaryLine) - topPad
+    val rawLineBottom = layout.getLineBottom(boundaryLine) + bottomPad
+    val bandTop = if (boundaryLine == 0) 0f else rawLineTop.coerceAtLeast(0f)
+    val bandBottom = if (boundaryLine == lastTextLine) {
+        layout.size.height.toFloat()
+    } else {
+        rawLineBottom.coerceAtMost(layout.size.height.toFloat())
     }
-    val last = rectOf(boundaryLine, lineLeft, revealed)
-    sung.addRect(last)
-    glow.addRect(last.inflate(glowRadiusPx))
-
-    val unsung = Path()
-    unsung.addRect(rectOf(boundaryLine, revealed.coerceAtLeast(lineLeft), lineRight))
-    for (line in boundaryLine + 1 until lineCount) {
-        unsung.addRect(rectOf(line, layout.getLineLeft(line), layout.getLineRight(line)))
-    }
-
-    return SungSplit(sung = sung, unsung = unsung, glow = glow)
+    return SungSplit(
+        boundaryLineTop = bandTop,
+        boundaryLineBottom = bandBottom.coerceAtLeast(bandTop),
+        boundaryX = revealed,
+        featherPx = lineStepPx * 0.7f,
+        complete = progress >= 0.999f,
+    )
 }
 
-/** 逐字铺色的「**已唱**」层：按 [splitProvider] 给出的几何把本层文字裁出来。 */
+/**
+ * 逐字铺色的「**已唱**」层：按 [splitProvider] 的几何把已唱部分叠在未唱层之上。
+ *
+ * 与旧版硬裁切不同，推进边界采用羽化遮罩（DstIn）：已唱区向左完全显现，
+ * 跨过边界约 0.7 行高内渐隐到透明，再叠在底层的未唱文字上形成柔和过渡光带——
+ * 对应参考项目卡拉 OK 扫光「软边」的高亮观感。
+ */
 internal fun Modifier.perCharSung(
     splitProvider: () -> SungSplit?,
-): Modifier = drawWithContent {
-    val split = splitProvider() ?: return@drawWithContent
-    clipPath(split.sung) { this@drawWithContent.drawContent() }
-}
-
-/**
- * 荧光层用的文本：**已唱部分不透明**（于是它的 shadow 会画出来）、**未唱部分既透明、
- * shadow 也置为透明**（于是既不显示字、也不发光）—— 两段共用同一份排版，
- * 所以位置和主文字完全一致。
- *
- * 为什么需要它：荧光层的裁切范围要往外扩一圈（否则首尾两个字的晕会被裁出竖直的边），
- * 而扩出去的那一圈里正好有**紧邻的未唱字**；不处理它，那个字（的晕）也会跟着发光 ——
- * 只涂透明不够，必须连 shadow 一起置透明（见下方说明）。
- */
-internal fun lyricGlowText(text: String, boundary: Int): AnnotatedString = buildAnnotatedString {
-    val cut = boundary.coerceIn(0, text.length)
-    append(text.substring(0, cut))
-    if (cut < text.length) {
-        // 未唱部分：字透明，**并且把 shadow 显式置为透明**。
-        //
-        // 只把字设成透明是不够的：文字渲染里 shadow 用 Shadow 自己的颜色画，与字的填充色无关
-        // （Compose 的 SpanStyle.shadow → ShadowSpan → TextPaint.setShadowLayer），
-        // 所以未唱的字虽然看不见，它的**晕**仍会被画出来。而荧光的裁切范围向右多扩了一个晕半径，
-        // 擦除边界那个字的晕（没有字、只剩一圈影）正好落在已唱区右侧 ——
-        // 表现就是「边界字多了一层影子」。置一个透明 shadow 可覆盖段落级 shadow，让未唱段彻底不发光。
-        withStyle(
-            SpanStyle(
-                color = Color.Transparent,
-                shadow = Shadow(color = Color.Transparent, blurRadius = 0f),
-            ),
-        ) { append(text.substring(cut)) }
-    }
-}
-
-/**
- * 荧光层：只画「已唱区外扩一圈」的范围。
- *
- * 这一层**必须垫在底层文字之下**：外扩出来的部分会带上紧邻的未唱字的晕，
- * 那一小块正好落在未唱区内，会被底层文字盖住 —— 既让首尾两个字的晕完整，又不会露出半个字。
- */
-internal fun Modifier.perCharGlow(splitProvider: () -> SungSplit?): Modifier = drawWithContent {
-    val split = splitProvider() ?: return@drawWithContent
-    clipPath(split.glow) { this@drawWithContent.drawContent() }
-}
-
-/**
- * 逐字铺色的「**未唱**」层：只画未唱区域。
- *
- * 已唱的字被抬起后原位会空出来，底层若照常画整句就会在抬起的字下方留一个影子。
- * 比例还是 0（整句都没唱）时不需要裁 —— 直接整句画出来。
- */
-internal fun Modifier.perCharUnsung(splitProvider: () -> SungSplit?): Modifier = drawWithContent {
-    val split = splitProvider()
-    if (split == null) {
+): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        val split = splitProvider() ?: return@drawWithContent
         drawContent()
-        return@drawWithContent
+        if (split.complete) return@drawWithContent
+        val width = size.width
+        val height = size.height
+        // 边界行以上：完整显现
+        if (split.boundaryLineTop > 0f) {
+            drawRect(
+                color = Color.White,
+                topLeft = Offset(0f, 0f),
+                size = Size(width, split.boundaryLineTop.coerceAtMost(height)),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        // 边界行：以边界为中心向两侧羽化（左实右虚）
+        val bandTop = split.boundaryLineTop.coerceIn(0f, height)
+        val bandBottom = split.boundaryLineBottom.coerceIn(bandTop, height)
+        if (bandBottom > bandTop) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.White, Color.Transparent),
+                    startX = split.boundaryX - split.featherPx * 0.5f,
+                    endX = split.boundaryX + split.featherPx * 0.5f,
+                ),
+                topLeft = Offset(0f, bandTop),
+                size = Size(width, bandBottom - bandTop),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        // 边界行以下：全部擦除（保持透明，露出底层未唱文字）
+        val bottomStart = split.boundaryLineBottom.coerceIn(0f, height)
+        if (bottomStart < height) {
+            drawRect(
+                color = Color.Transparent,
+                topLeft = Offset(0f, bottomStart),
+                size = Size(width, height - bottomStart),
+                blendMode = BlendMode.DstIn,
+            )
+        }
     }
-    clipPath(split.unsung) { this@drawWithContent.drawContent() }
-}
 
 /**
  * 逐行追赶（cascade）的共享状态。

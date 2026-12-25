@@ -389,6 +389,7 @@ class MainActivity : ComponentActivity() {
                             onPlayMedia = navigateToPlayer,
                             onApplyEqualizerToPlayer = { audioPlaybackManager.applyEqualizerSettings() },
                             onApplyEqualizerLive = { audioPlaybackManager.applyEqualizerLive() },
+                            onApplyUsbBitPerfectSettings = { audioPlaybackManager.applyUsbBitPerfectSettings() },
                         )
                         playerNavGraph(
                             navController = navController,

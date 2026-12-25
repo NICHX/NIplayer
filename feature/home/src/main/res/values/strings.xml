@@ -795,11 +795,18 @@
     <string name="player_lyric_per_char_desc">当前句按播放进度逐字铺色：有字级时间戳的（.nilyric、增强 LRC）精确到字，普通 LRC 按行时长估算</string>
     <!-- 歌词显示翻译开关（同一时间戳的原文 + 译文对照） -->
     <string name="player_lyric_amll">AMLL 逐字特效</string>
-    <string name="player_lyric_amll_desc">当前句逐字高亮时叠加呼吸缩放与辉光脉动</string>
+    <string name="player_lyric_amll_desc">当前句逐字高亮时略微放大强调（不做呼吸缩放与辉光）</string>
     <string name="player_auto_motion_cover">自动应用动态封面</string>
     <string name="player_auto_motion_cover_desc">切歌时自动在 Apple Music 搜索并应用匹配的动态封面（需联网）；手动恢复默认或选择静态封面的曲目不会被覆盖</string>
     <string name="player_apple_aurora_always_dark">极光背景保持深色</string>
     <string name="player_apple_aurora_always_dark_desc">开启后所有曲目都使用深色极光；关闭时浅色封面会切换为浅色极光并自动改用深色文字，深色封面保持深色</string>
+    <string name="player_audio_crossfade">切歌淡入淡出</string>
+    <string name="player_audio_crossfade_desc">切歌时旧曲淡出、新曲淡入（过渡混音），避免硬切；关闭后立即切换</string>
+    <string name="player_usb_bit_perfect">USB 独占 / Bit-perfect</string>
+    <string name="player_usb_bit_perfect_unsupported_android">需要 Android 14 及以上系统才支持请求 bit-perfect 混音（当前系统不支持）</string>
+    <string name="player_usb_bit_perfect_no_device">未检测到 USB 音频输出设备；连接 USB DAC 后自动生效</string>
+    <string name="player_usb_bit_perfect_unsupported_device">已连接 %1$s，但该设备未声明 bit-perfect 混音属性</string>
+    <string name="player_usb_bit_perfect_active_desc">已连接 %1$s · %2$s；开启后优先请求 bit-perfect 混音并自动旁路软件均衡器等音效</string>
     <string name="player_lyric_translation">显示翻译</string>
     <string name="player_lyric_translation_desc">带译文的歌词在主歌词下方显示译文行（同一时间戳的原文 + 译文对照）；关闭后只显示原文</string>
     <string name="player_remember_audio_progress">记住音频播放进度</string>
