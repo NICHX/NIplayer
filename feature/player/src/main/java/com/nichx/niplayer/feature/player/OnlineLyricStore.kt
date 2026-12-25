@@ -1,6 +1,7 @@
 package com.nichx.niplayer.feature.player
 
 import android.content.Context
+import com.nichx.niplayer.datastore.OnlineLyricCache
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -30,7 +31,7 @@ internal data class SavedOnlineLyric(
  */
 internal object OnlineLyricStore {
 
-    private const val DIRECTORY = "online_lyrics"
+    private const val DIRECTORY = OnlineLyricCache.DIR_NAME
 
     fun read(context: Context, uniqueKey: String): SavedOnlineLyric? = runCatching {
         val file = fileFor(context, uniqueKey)

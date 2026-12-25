@@ -46,6 +46,7 @@ class LyricsSearchService @Inject constructor(
                 LyricProvider.NETEASE -> searchNetease(query)
                 LyricProvider.QQ_MUSIC -> searchQq(query)
                 LyricProvider.KUGOU -> searchKugou(query, durationMs)
+                LyricProvider.KUWO -> searchKuwo(query, durationMs)
             }
         }
     }
@@ -67,8 +68,16 @@ class LyricsSearchService @Inject constructor(
                 null
             }
             if (!netease.isNullOrBlank()) return@withContext netease
-            try {
+            val qq = try {
                 searchQqCover(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (!qq.isNullOrBlank()) return@withContext qq
+            try {
+                searchAppleCoverCandidates(query).firstOrNull()?.coverUrl
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -101,7 +110,16 @@ class LyricsSearchService @Inject constructor(
                         emptyList()
                     }
                 }
-                (netease.await() + qq.await()).distinctBy { it.coverUrl }
+                val apple = async {
+                    try {
+                        searchAppleCoverCandidates(query)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+                (netease.await() + qq.await() + apple.await()).distinctBy { it.coverUrl }
             }
         }
     }
@@ -123,7 +141,7 @@ class LyricsSearchService @Inject constructor(
                 .mapNotNull { it.name?.trim()?.takeIf(String::isNotEmpty) }
             CoverCandidate(
                 id = "netease_cover:${song.id}:$cover",
-                provider = LyricProvider.NETEASE,
+                provider = CoverProvider.NETEASE,
                 title = song.name.orEmpty().trim(),
                 artist = artists.joinToString(" / "),
                 album = (song.album ?: song.al)?.name?.trim()?.takeIf { it.isNotEmpty() },
@@ -148,10 +166,44 @@ class LyricsSearchService @Inject constructor(
                 .mapNotNull { it.name?.trim()?.takeIf(String::isNotEmpty) }
             CoverCandidate(
                 id = "qq_cover:${song.songmid ?: song.songid}:$cover",
-                provider = LyricProvider.QQ_MUSIC,
+                provider = CoverProvider.QQ_MUSIC,
                 title = song.songname.orEmpty().trim(),
                 artist = artists.joinToString(" / "),
                 album = song.albumname?.trim()?.takeIf { it.isNotEmpty() },
+                coverUrl = cover,
+            )
+        }
+    }
+
+    /**
+     * Apple iTunes Search API：返回静态专辑封面（artworkUrl100 升级为 600x600）。
+     *
+     * 注意：Apple 的动态封面（animated artwork）需要 MusicKit Developer Token 与 Apple Music API，
+     * 公共搜索接口不提供，因此这里只接入静态封面。
+     */
+    private suspend fun searchAppleCoverCandidates(keyword: String): List<CoverCandidate> {
+        val url = ITUNES_SEARCH.toHttpUrl().newBuilder()
+            .addQueryParameter("term", keyword)
+            .addQueryParameter("entity", "song")
+            .addQueryParameter("limit", "6")
+            .addQueryParameter("country", "CN")
+            .build()
+            .toString()
+        val response = moshi.adapter(ItunesSearchResponseDto::class.java)
+            .fromJson(get(url, APPLE_HEADERS))
+        return response?.results.orEmpty().mapNotNull { song ->
+            val raw = song.artworkUrl100?.trim().orEmpty()
+            if (raw.isEmpty()) return@mapNotNull null
+            val cover = raw.replace("/100x100bb.", "/600x600bb.")
+                .replace("100x100bb", "600x600bb")
+            val title = song.trackName?.trim().orEmpty()
+            if (title.isEmpty()) return@mapNotNull null
+            CoverCandidate(
+                id = "apple_cover:${title.hashCode()}:$cover",
+                provider = CoverProvider.APPLE_MUSIC,
+                title = title,
+                artist = song.artistName?.trim().orEmpty(),
+                album = song.collectionName?.trim()?.takeIf { it.isNotEmpty() },
                 coverUrl = cover,
             )
         }
@@ -183,6 +235,77 @@ class LyricsSearchService @Inject constructor(
             .toString()
         val songs = LyricsPayloadParsers.parseQqSongs(moshi, get(url, QQ_HEADERS))
         return songs.firstNotNullOfOrNull { song -> LyricsPayloadParsers.qqCoverUrl(song.albummid) }
+    }
+
+    // -----------------------------------------------------------------------
+    // 酷我音乐
+    // -----------------------------------------------------------------------
+
+    private suspend fun searchKuwo(keyword: String, durationMs: Long?): List<LyricCandidate> {
+        val url = KUWO_SEARCH.toHttpUrl().newBuilder()
+            .addQueryParameter("all", keyword)
+            .addQueryParameter("ft", "music")
+            .addQueryParameter("itemset", "web_2013")
+            .addQueryParameter("client", "kt")
+            .addQueryParameter("pn", "0")
+            .addQueryParameter("rn", "8")
+            .addQueryParameter("rformat", "json")
+            .addQueryParameter("encoding", "utf8")
+            .addQueryParameter("vipver", "1")
+            .build()
+            .toString()
+        val raw = get(url, KUWO_HEADERS)
+        val json = LyricsPayloadParsers.convertSingleQuotedToJson(raw)
+        val songs = moshi.adapter(KuwoSearchResponseDto::class.java)
+            .fromJson(json)?.abslist.orEmpty()
+            .filter { !it.musicrid.isNullOrBlank() && !it.songname.isNullOrBlank() }
+        if (songs.isEmpty()) return emptyList()
+        val ordered = if (durationMs != null && durationMs > 0L) {
+            songs.sortedBy { song ->
+                val songDuration = song.duration?.trim()?.toLongOrNull()?.times(1000L) ?: 0L
+                if (songDuration <= 0L) Long.MAX_VALUE else kotlin.math.abs(songDuration - durationMs)
+            }
+        } else {
+            songs
+        }
+        val chosen = ordered.take(MAX_RESULTS_PER_PROVIDER)
+        return coroutineScope {
+            chosen.map { song ->
+                async {
+                    try {
+                        fetchKuwoLyric(song)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    private suspend fun fetchKuwoLyric(song: KuwoSongDto): LyricCandidate? {
+        val musicId = song.musicrid.orEmpty().substringAfterLast('_').filter(Char::isDigit)
+        if (musicId.isEmpty()) return null
+        val url = KUWO_LYRIC.toHttpUrl().newBuilder()
+            .addQueryParameter("musicId", musicId)
+            .build()
+            .toString()
+        val dto = moshi.adapter(KuwoLyricResponseDto::class.java)
+            .fromJson(get(url, KUWO_HEADERS)) ?: return null
+        val lyrics = LyricsPayloadParsers.buildLrcFromKuwo(dto.data?.lrclist.orEmpty())
+        if (lyrics.isBlank() || !lyrics.contains("[")) return null
+        val title = LyricsPayloadParsers.unescapeHtml(song.songname.orEmpty()).trim()
+        if (title.isBlank()) return null
+        return LyricCandidate(
+            id = "kuwo:$musicId",
+            provider = LyricProvider.KUWO,
+            title = title,
+            artist = LyricsPayloadParsers.unescapeHtml(song.artist.orEmpty()).trim(),
+            album = song.album?.let { LyricsPayloadParsers.unescapeHtml(it).trim() }?.takeIf { it.isNotEmpty() },
+            durationMs = song.duration?.trim()?.toLongOrNull()?.takeIf { it > 0L }?.times(1000L),
+            lyrics = lyrics,
+        )
     }
 
     // -----------------------------------------------------------------------
@@ -368,6 +491,9 @@ class LyricsSearchService @Inject constructor(
         const val QQ_BASE = "https://c.y.qq.com"
         const val KUGOU_LYRIC_SEARCH = "https://krcs.kugou.com/search"
         const val KUGOU_LYRIC_DOWNLOAD = "https://lyrics.kugou.com/download"
+        const val KUWO_SEARCH = "https://search.kuwo.cn/r.s"
+        const val KUWO_LYRIC = "https://m.kuwo.cn/newh5/singles/songinfoandlrc"
+        const val ITUNES_SEARCH = "https://itunes.apple.com/search"
 
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) " +
@@ -382,6 +508,16 @@ class LyricsSearchService @Inject constructor(
             "User-Agent" to USER_AGENT,
             "Accept" to "application/json",
             "Referer" to "https://www.kugou.com/",
+        )
+
+        val KUWO_HEADERS = mapOf(
+            "User-Agent" to USER_AGENT,
+            "Referer" to "https://www.kuwo.cn/",
+        )
+
+        val APPLE_HEADERS = mapOf(
+            "User-Agent" to USER_AGENT,
+            "Accept" to "application/json",
         )
 
         val QQ_HEADERS = mapOf(

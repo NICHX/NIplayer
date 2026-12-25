@@ -33,9 +33,10 @@ class OnlineLyricsRepository @Inject constructor(
             size > MAX_CACHE_ENTRIES
     }
 
-    private fun cacheKey(keyword: String, durationMs: Long?): String {
+    private fun cacheKey(keyword: String, durationMs: Long?, enabled: Set<LyricProvider>): String {
         val bucket = ((durationMs ?: -1L).coerceAtLeast(0L) / 5_000L)
-        return "${keyword.trim().lowercase()}|$bucket"
+        val providerKey = enabled.sortedBy { it.ordinal }.joinToString(",") { it.name }
+        return "${keyword.trim().lowercase()}|$bucket|$providerKey"
     }
 
     private fun getCached(key: String): LyricSearchOutcome? = synchronized(cache) {
@@ -63,9 +64,13 @@ class OnlineLyricsRepository @Inject constructor(
      * @param keyword 搜索关键词（歌名 / 歌手，或用户手动输入）
      * @param durationMs 当前曲目时长（毫秒），用于排序加权；未知传 null
      */
-    suspend fun search(keyword: String, durationMs: Long? = null): LyricSearchOutcome {
+    suspend fun search(
+        keyword: String,
+        durationMs: Long? = null,
+        enabledProviders: Set<LyricProvider> = LyricProvider.entries.toSet(),
+    ): LyricSearchOutcome {
         var last = LyricSearchOutcome(emptyList())
-        searchStream(keyword, durationMs).collect { last = it }
+        searchStream(keyword, durationMs, enabledProviders).collect { last = it }
         return last
     }
 
@@ -75,18 +80,22 @@ class OnlineLyricsRepository @Inject constructor(
      * 三个来源并发执行，谁先返回就先展示谁的结果（通常 LRCLIB 最快），
      * 不必等最慢的来源（QQ / 网易云详情）拖住整次搜索。
      */
-    fun searchStream(keyword: String, durationMs: Long? = null): Flow<LyricSearchOutcome> = channelFlow {
+    fun searchStream(
+        keyword: String,
+        durationMs: Long? = null,
+        enabledProviders: Set<LyricProvider> = LyricProvider.entries.toSet(),
+    ): Flow<LyricSearchOutcome> = channelFlow {
         val trimmed = keyword.trim()
-        if (trimmed.isEmpty()) {
+        val providers = LyricProvider.entries.filter { it in enabledProviders }
+        if (trimmed.isEmpty() || providers.isEmpty()) {
             send(LyricSearchOutcome(emptyList()))
             return@channelFlow
         }
-        val key = cacheKey(trimmed, durationMs)
+        val key = cacheKey(trimmed, durationMs, enabledProviders)
         getCached(key)?.let { cached ->
             send(cached)
             return@channelFlow
         }
-        val providers = LyricProvider.entries
         val resultsChannel = Channel<Pair<LyricProvider, Result<List<LyricCandidate>>>>(Channel.UNLIMITED)
         val collected = LinkedHashMap<LyricProvider, List<LyricCandidate>>()
         val failed = mutableListOf<LyricProvider>()

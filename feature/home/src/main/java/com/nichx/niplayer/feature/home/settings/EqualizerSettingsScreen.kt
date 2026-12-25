@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,12 +42,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.AudioSettings
+import com.nichx.niplayer.player.kernel.audio.EqualizerResponse
 import com.nichx.niplayer.designsystem.components.NiGlassSwitch
 import com.nichx.niplayer.designsystem.components.NiScaffold
 import com.nichx.niplayer.designsystem.components.NiSlider
@@ -85,6 +90,7 @@ fun EqualizerSettingsScreen(
     var selectedPreset by remember { mutableStateOf(matchBuiltinPreset(readCurrentGains())) }
     // 用于触发预设切换后各控件刷新
     var refreshKey by remember { mutableStateOf(0) }
+    var curveTick by remember { mutableStateOf(0) }
     val applyEqualizer: () -> Unit = onApplyToPlayer
     val applyEqualizerLive: () -> Unit = onApplyLiveToPlayer
 
@@ -182,6 +188,69 @@ fun EqualizerSettingsScreen(
                 }
             }
 
+            // 频响曲线：实时显示 10 段 + 前级叠加后的响应
+            SectionCard {
+                Text(
+                    text = stringResource(R.string.equalizer_response_curve),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.equalizer_response_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Spacer(Modifier.size(12.dp))
+                val curve = remember(refreshKey, curveTick) {
+                    val levels = IntArray(AudioSettings.BAND_COUNT) { AudioSettings.getBandLevel(it) }
+                    EqualizerResponse.computeCurveDb(levels, AudioSettings.equalizerPreampMb)
+                }
+                val lineColor = if (enabled) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(132.dp),
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val centerY = h / 2f
+                    val maxDb = 18f
+                    // 0dB 与 ±12dB 参考线
+                    drawLine(gridColor, Offset(0f, centerY), Offset(w, centerY), strokeWidth = 1.dp.toPx())
+                    listOf(-12f, 12f).forEach { db ->
+                        val y = centerY - db / maxDb * (h / 2f) * 0.92f
+                        drawLine(
+                            gridColor.copy(alpha = 0.55f),
+                            Offset(0f, y),
+                            Offset(w, y),
+                            strokeWidth = 0.5.dp.toPx(),
+                        )
+                    }
+                    val path = Path()
+                    curve.forEachIndexed { index, db ->
+                        val x = if (curve.size <= 1) 0f else index.toFloat() / (curve.size - 1) * w
+                        val y = centerY - db / maxDb * (h / 2f) * 0.92f
+                        if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        color = lineColor,
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("20 Hz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("1 kHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("20 kHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
             // 10 段频段调节（横向滚动的纵向滑块）
             Column(
                 modifier = Modifier
@@ -213,6 +282,7 @@ fun EqualizerSettingsScreen(
                             onLevelChange = { newLevel ->
                                 AudioSettings.setBandLevel(index, newLevel)
                                 if (selectedPreset != -1) selectedPreset = -1
+                                curveTick++
                                 applyEqualizerLive()
                             },
                             modifier = Modifier.width(40.dp),
@@ -271,6 +341,7 @@ fun EqualizerSettingsScreen(
                         val snapped = value.toInt()
                         preampMb = snapped
                         AudioSettings.equalizerPreampMb = snapped
+                        curveTick++
                         applyEqualizerLive()
                     },
                     valueRange = AudioSettings.MIN_PREAMP_MB.toFloat()..AudioSettings.MAX_PREAMP_MB.toFloat(),

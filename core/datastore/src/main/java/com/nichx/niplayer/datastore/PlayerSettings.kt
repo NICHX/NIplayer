@@ -41,6 +41,10 @@ object PlayerSettings {
     private const val KEY_COVER_LABEL_FONT_NAME = "player_cover_label_font_name"
     private const val KEY_LYRIC_PER_CHAR = "player_lyric_per_char"
     private const val KEY_LYRIC_TRANSLATION = "player_lyric_translation"
+    private const val KEY_LYRIC_AMLL_EFFECTS = "player_lyric_amll_effects"
+    private const val KEY_AUTO_MOTION_COVER = "player_auto_motion_cover"
+    private const val KEY_APPLE_AURORA_ALWAYS_DARK = "player_apple_aurora_always_dark"
+    private const val KEY_LYRIC_PROVIDER_PREFIX = "player_lyric_provider_"
 
     /** 缩放模式索引：适应（Contain）。 */
     const val SCALE_MODE_CONTAIN = 0
@@ -88,6 +92,42 @@ object PlayerSettings {
     var lyricTranslationEnabled: Boolean
         get() = mmkv.decodeBool(KEY_LYRIC_TRANSLATION, false)
         set(value) { mmkv.encode(KEY_LYRIC_TRANSLATION, value) }
+
+    /**
+     * AMLL 风格逐字特效：当前句逐字铺色时叠加呼吸缩放与辉光脉动，
+     * 仅在「逐字歌词高亮」开启且正在播放时生效。默认开启。
+     */
+    var lyricAmllEffectsEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_LYRIC_AMLL_EFFECTS, true)
+        set(value) { mmkv.encode(KEY_LYRIC_AMLL_EFFECTS, value) }
+
+    /**
+     * 自动搜索并应用 Apple Music 动态封面开关。默认 **true**。
+     *
+     * 开启后切歌时对尚未匹配动态封面的曲目在后台按歌名/歌手检索并应用；
+     * 用户手动「恢复默认封面」或手动选择静态封面的曲目不会被自动覆盖。
+     */
+    var autoMotionCoverEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_AUTO_MOTION_COVER, true)
+        set(value) { mmkv.encode(KEY_AUTO_MOTION_COVER, value) }
+
+    /**
+     * Apple Music 风格极光背景「保持深色」开关。默认 **false**。
+     *
+     * false：跟随封面明暗自动切换——浅色封面用浅色极光 + 深色前景，深色封面用深色极光 + 白色前景；
+     * true：无论封面明暗都使用深色极光（保留旧版观感）。
+     */
+    var appleAuroraAlwaysDarkEnabled: Boolean
+        get() = mmkv.decodeBool(KEY_APPLE_AURORA_ALWAYS_DARK, false)
+        set(value) { mmkv.encode(KEY_APPLE_AURORA_ALWAYS_DARK, value) }
+
+    /** 指定歌词来源是否启用（默认全部启用）。 */
+    fun isLyricProviderEnabled(providerName: String): Boolean =
+        mmkv.decodeBool(KEY_LYRIC_PROVIDER_PREFIX + providerName, true)
+
+    fun setLyricProviderEnabled(providerName: String, enabled: Boolean) {
+        mmkv.encode(KEY_LYRIC_PROVIDER_PREFIX + providerName, enabled)
+    }
 
     /** 缩放模式索引（[SCALE_MODE_CONTAIN] / [SCALE_MODE_COVER] / [SCALE_MODE_FILL]）。默认适应。 */
     var scaleModeIndex: Int

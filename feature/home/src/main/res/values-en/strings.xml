@@ -130,6 +130,7 @@
     <string name="cache_type_audio_cover">Audio covers</string>
     <string name="cache_type_image_thumb">Image thumbnails</string>
     <string name="cache_type_seek_preview">Seek previews</string>
+    <string name="cache_type_online_lyrics">Online lyric cache</string>
     <string name="cache_type_subtitle">Subtitles</string>
     <string name="cache_type_player_cache">Playback cache</string>
 
@@ -149,6 +150,8 @@
     <string name="equalizer_enable">Enable equalizer</string>
     <string name="equalizer_enable_desc">10-band EQ, preamp, channel balance and mono mixing</string>
     <string name="equalizer_disabled_hint">Enable the equalizer to adjust the sound</string>
+    <string name="equalizer_response_curve">Frequency response</string>
+    <string name="equalizer_response_hint">Live combined response of the 10-band EQ and preamp</string>
     <string name="equalizer_presets">Presets</string>
     <string name="equalizer_custom_hint">Drag the sliders to customize each band\'s gain</string>
     <string name="equalizer_bands">Bands (10)</string>
@@ -308,6 +311,13 @@
     <string name="settings_search_settings">Search settings</string>
     <string name="settings_search_results">Search results</string>
     <string name="settings_search_empty">No matching settings</string>
+    <string name="settings_lyric_providers_group">Online lyric sources</string>
+    <string name="settings_lyric_provider_hint">Enable this source when searching online lyrics</string>
+    <string name="settings_lyric_provider_lrclib">LRCLIB</string>
+    <string name="settings_lyric_provider_netease">NetEase Cloud Music</string>
+    <string name="settings_lyric_provider_qq">QQ Music</string>
+    <string name="settings_lyric_provider_kugou">Kugou Music</string>
+    <string name="settings_lyric_provider_kuwo">Kuwo Music</string>
     <string name="settings_entry_equalizer">Equalizer</string>
     <string name="settings_entry_equalizer_sub">10-band EQ, preamp, channel balance and mono</string>
     <string name="settings_entry_player">Video player</string>
@@ -784,6 +794,12 @@
     <string name="player_lyric_per_char">Word-by-word highlight</string>
     <string name="player_lyric_per_char_desc">Highlight the current line character by character as it plays: lyrics with per-character timestamps (.nilyric / enhanced LRC) are exact, plain LRC is estimated from the line duration</string>
     <!-- Lyric translation toggle (original + translation at the same timestamp) -->
+    <string name="player_lyric_amll">AMLL word effects</string>
+    <string name="player_lyric_amll_desc">Adds breathing scale and glow pulse to the current word-highlighted line</string>
+    <string name="player_auto_motion_cover">Auto-apply motion covers</string>
+    <string name="player_auto_motion_cover_desc">Automatically search Apple Music and apply a matching animated cover when a track starts (requires network). Tracks with a restored default or manually chosen static cover are skipped.</string>
+    <string name="player_apple_aurora_always_dark">Keep aurora background dark</string>
+    <string name="player_apple_aurora_always_dark_desc">Always use the dark aurora for every track. When off, light covers switch to a light aurora with dark text while dark covers stay dark.</string>
     <string name="player_lyric_translation">Show translation</string>
     <string name="player_lyric_translation_desc">Show the translation line under the original when lyrics include one (original + translation at the same timestamp); turn off to show only the original</string>
     <string name="player_remember_audio_progress">Remember audio playback position</string>

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nichx.niplayer.network.lyrics.LyricCandidate
 import com.nichx.niplayer.network.lyrics.LyricProvider
+import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.network.lyrics.OnlineLyricsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -129,8 +130,23 @@ class LyricSearchViewModel @Inject constructor(
             _uiState.update { it.copy(isSearching = true, error = null) }
             try {
                 val durationMs = audioPlaybackManager.currentLyricSearchQuery().durationMs
+                val enabledProviders = LyricProvider.entries
+                    .filter { PlayerSettings.isLyricProviderEnabled(it.name) }
+                    .toSet()
+                if (enabledProviders.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isSearching = false,
+                            hasSearched = true,
+                            candidates = emptyList(),
+                            failedProviders = emptyList(),
+                            error = context.getString(R.string.player_lyric_no_provider_enabled),
+                        )
+                    }
+                    return@launch
+                }
                 var lastOutcome: com.nichx.niplayer.network.lyrics.LyricSearchOutcome? = null
-                repository.searchStream(keyword, durationMs).collect { outcome ->
+                repository.searchStream(keyword, durationMs, enabledProviders).collect { outcome ->
                     lastOutcome = outcome
                     // 流式更新：哪个来源先返回就先展示它的候选，不必等最慢来源
                     _uiState.update {
@@ -145,7 +161,7 @@ class LyricSearchViewModel @Inject constructor(
                 }
                 val finalOutcome = lastOutcome ?: com.nichx.niplayer.network.lyrics.LyricSearchOutcome(emptyList())
                 val allFailed = finalOutcome.candidates.isEmpty() &&
-                    finalOutcome.failedProviders.size == LyricProvider.entries.size
+                    finalOutcome.failedProviders.size == enabledProviders.size
                 _uiState.update {
                     it.copy(
                         isSearching = false,

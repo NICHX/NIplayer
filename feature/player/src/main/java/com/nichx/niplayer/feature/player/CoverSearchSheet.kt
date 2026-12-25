@@ -55,8 +55,9 @@ import com.nichx.niplayer.designsystem.components.NiGlassOverlayRequest
 import com.nichx.niplayer.designsystem.components.NiTextField
 import com.nichx.niplayer.designsystem.components.NiTextFieldDefaults
 import com.nichx.niplayer.designsystem.components.rememberNiAdaptiveContentColors
+import com.nichx.niplayer.network.apple.AppleMotionCandidate
 import com.nichx.niplayer.network.lyrics.CoverCandidate
-import com.nichx.niplayer.network.lyrics.LyricProvider
+import com.nichx.niplayer.network.lyrics.CoverProvider
 
 private const val COVER_SEARCH_OVERLAY_ID = "player_cover_search"
 
@@ -118,9 +119,14 @@ private fun CoverSearchSheetContent(
             onDismiss()
         }
     }
+    val searching = uiState.isSearching || uiState.isSearchingMotion
     val submit: () -> Unit = {
         keyboard?.hide()
-        viewModel.search(query)
+        if (uiState.mode == CoverSearchMode.MOTION) {
+            viewModel.searchMotion(query)
+        } else {
+            viewModel.search(query)
+        }
     }
 
     Column(
@@ -159,9 +165,9 @@ private fun CoverSearchSheetContent(
             }
             IconButton(
                 onClick = submit,
-                enabled = !uiState.isSearching && query.isNotBlank(),
+                enabled = !searching && query.isNotBlank(),
             ) {
-                if (uiState.isSearching) {
+                if (searching) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
@@ -177,6 +183,38 @@ private fun CoverSearchSheetContent(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(
+                CoverSearchMode.STATIC to R.string.player_cover_tab_static,
+                CoverSearchMode.MOTION to R.string.player_cover_tab_motion,
+            ).forEach { (mode, labelRes) ->
+                val selected = uiState.mode == mode
+                val shape = RoundedCornerShape(10.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(if (selected) palette.accent else palette.metaBackground)
+                        .border(0.5.dp, if (selected) palette.accent else palette.metaBorder, shape)
+                        .clickable { viewModel.setMode(mode) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = stringResource(labelRes),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) palette.onAccent else palette.textPrimary,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
         NiTextField(
             value = query,
             onValueChange = { query = it },
@@ -185,7 +223,7 @@ private fun CoverSearchSheetContent(
                 .padding(horizontal = 20.dp),
             placeholder = stringResource(R.string.player_cover_match_placeholder),
             trailingIcon = {
-                IconButton(onClick = submit, enabled = !uiState.isSearching && query.isNotBlank()) {
+                IconButton(onClick = submit, enabled = !searching && query.isNotBlank()) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.player_lyric_search_action),
@@ -197,9 +235,32 @@ private fun CoverSearchSheetContent(
             colors = coverSearchTextFieldColors(palette),
         )
 
+        if (hasMatchedCover) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Text(
+                    text = stringResource(R.string.player_cover_write_back),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.accent,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            keyboard?.hide()
+                            viewModel.writeCoverBack()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
 
-        uiState.error?.let { error ->
+        (if (uiState.mode == CoverSearchMode.MOTION) uiState.motionError else uiState.error)?.let { error ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -222,6 +283,7 @@ private fun CoverSearchSheetContent(
                 .fillMaxWidth()
                 .heightIn(max = 420.dp),
         ) {
+            if (uiState.mode == CoverSearchMode.STATIC) {
             itemsIndexed(
                 items = uiState.candidates,
                 key = { index, candidate -> "${candidate.id}#$index" },
@@ -254,6 +316,44 @@ private fun CoverSearchSheetContent(
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 48.dp),
                     )
+                }
+            }
+            } else {
+                itemsIndexed(
+                    items = uiState.motionCandidates,
+                    key = { index, candidate -> "${candidate.id}#$index" },
+                ) { index, candidate ->
+                    MotionCoverCandidateRow(
+                        candidate = candidate,
+                        palette = palette,
+                        onClick = { viewModel.applyMotion(candidate) },
+                    )
+                    if (index < uiState.motionCandidates.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            thickness = 0.5.dp,
+                            color = palette.divider,
+                        )
+                    }
+                }
+                if (uiState.motionCandidates.isEmpty() && !uiState.isSearchingMotion &&
+                    uiState.motionError == null
+                ) {
+                    item {
+                        Text(
+                            text = if (uiState.motionSearched) {
+                                stringResource(R.string.player_cover_motion_empty)
+                            } else {
+                                stringResource(R.string.player_cover_motion_hint)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 48.dp),
+                        )
+                    }
                 }
             }
         }
@@ -344,11 +444,79 @@ private fun CoverCandidateRow(
 }
 
 @Composable
-private fun providerLabel(provider: LyricProvider): String = stringResource(
+private fun MotionCoverCandidateRow(
+    candidate: AppleMotionCandidate,
+    palette: NiAdaptiveContentColors,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = candidate.artworkUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.metaBackground),
+        )
+        Spacer(Modifier.size(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = candidate.title.ifBlank { stringResource(R.string.player_lyric_search_unknown) },
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (candidate.artist.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = candidate.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val shape = RoundedCornerShape(6.dp)
+                listOf(
+                    stringResource(R.string.player_lyric_provider_apple) to false,
+                    stringResource(R.string.player_cover_motion_badge) to true,
+                ).forEach { (label, highlight) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(shape)
+                            .background(if (highlight) palette.accent.copy(alpha = 0.18f) else palette.metaBackground)
+                            .border(0.5.dp, if (highlight) palette.accent.copy(alpha = 0.5f) else palette.metaBorder, shape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (highlight) palette.accent else palette.textPrimary.copy(alpha = 0.92f),
+                            fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun providerLabel(provider: CoverProvider): String = stringResource(
     when (provider) {
-        LyricProvider.LRCLIB -> R.string.player_lyric_provider_lrclib
-        LyricProvider.NETEASE -> R.string.player_lyric_provider_netease
-        LyricProvider.QQ_MUSIC -> R.string.player_lyric_provider_qq
-        LyricProvider.KUGOU -> R.string.player_lyric_provider_kugou
+        CoverProvider.NETEASE -> R.string.player_lyric_provider_netease
+        CoverProvider.QQ_MUSIC -> R.string.player_lyric_provider_qq
+        CoverProvider.APPLE_MUSIC -> R.string.player_lyric_provider_apple
     },
 )

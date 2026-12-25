@@ -45,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.feature.player.theme.ChromeTint
+import com.nichx.niplayer.feature.player.theme.ChromeDarkInk
 import com.nichx.niplayer.feature.player.theme.ControlSpec
 import com.nichx.niplayer.feature.player.theme.ProgressVariant
 
@@ -110,6 +111,7 @@ internal fun ControlColumn(
             positionMs = positionMs,
             durationMs = durationMs,
             onSeek = onSeek,
+            tint = spec.tint,
         )
 
         Spacer(modifier = Modifier.height(if (compact) 6.dp else 8.dp))
@@ -145,6 +147,7 @@ internal fun ProgressArea(
     positionMs: State<Long>,
     durationMs: Long,
     onSeek: (Long) -> Unit,
+    tint: ChromeTint = ChromeTint.MATERIAL,
 ) {
     when (variant) {
         ProgressVariant.STANDARD -> ProgressSection(
@@ -156,6 +159,7 @@ internal fun ProgressArea(
             positionMs = positionMs,
             durationMs = durationMs,
             onSeek = onSeek,
+            tint = tint,
         )
     }
 }
@@ -251,18 +255,22 @@ internal fun PlaybackControls(
     val containerColor = when (spec.tint) {
         ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.08f)
         ChromeTint.LIGHT_ON_DARK -> Color.Transparent
+        ChromeTint.DARK_ON_LIGHT -> Color.Transparent
     }
     val iconColor = when (spec.tint) {
         ChromeTint.MATERIAL -> onSurface
         ChromeTint.LIGHT_ON_DARK -> Color.White
+        ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk
     }
     val mainContainerColor = when (spec.tint) {
         ChromeTint.MATERIAL -> primary
         ChromeTint.LIGHT_ON_DARK -> Color.Transparent
+        ChromeTint.DARK_ON_LIGHT -> Color.Transparent
     }
     val mainIconColor = when (spec.tint) {
         ChromeTint.MATERIAL -> MaterialTheme.colorScheme.onPrimary
         ChromeTint.LIGHT_ON_DARK -> Color.White
+        ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk
     }
 
     Row(

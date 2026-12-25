@@ -130,6 +130,7 @@
     <string name="cache_type_audio_cover">音频封面</string>
     <string name="cache_type_image_thumb">图片缩略图</string>
     <string name="cache_type_seek_preview">进度预览</string>
+    <string name="cache_type_online_lyrics">在线歌词缓存</string>
     <string name="cache_type_subtitle">字幕</string>
     <string name="cache_type_player_cache">播放缓存</string>
 
@@ -149,6 +150,8 @@
     <string name="equalizer_enable">启用均衡器</string>
     <string name="equalizer_enable_desc">10 段均衡器、前级增益、声道平衡与单声道混音</string>
     <string name="equalizer_disabled_hint">启用均衡器后可调节音效</string>
+    <string name="equalizer_response_curve">频响曲线</string>
+    <string name="equalizer_response_hint">实时显示 10 段均衡与前级增益叠加后的响应</string>
     <string name="equalizer_presets">预设</string>
     <string name="equalizer_custom_hint">拖动滑块自定义各频段增益</string>
     <string name="equalizer_bands">频段（10 段）</string>
@@ -308,6 +311,13 @@
     <string name="settings_search_settings">搜索设置</string>
     <string name="settings_search_results">搜索结果</string>
     <string name="settings_search_empty">没有匹配的设置项</string>
+    <string name="settings_lyric_providers_group">在线歌词来源</string>
+    <string name="settings_lyric_provider_hint">搜索在线歌词时启用此来源</string>
+    <string name="settings_lyric_provider_lrclib">LRCLIB</string>
+    <string name="settings_lyric_provider_netease">网易云音乐</string>
+    <string name="settings_lyric_provider_qq">QQ 音乐</string>
+    <string name="settings_lyric_provider_kugou">酷狗音乐</string>
+    <string name="settings_lyric_provider_kuwo">酷我音乐</string>
     <string name="settings_entry_equalizer">均衡器</string>
     <string name="settings_entry_equalizer_sub">10 段均衡、前级增益、声道平衡与单声道</string>
     <string name="settings_entry_player">视频播放器</string>
@@ -784,6 +794,12 @@
     <string name="player_lyric_per_char">逐字歌词高亮</string>
     <string name="player_lyric_per_char_desc">当前句按播放进度逐字铺色：有字级时间戳的（.nilyric、增强 LRC）精确到字，普通 LRC 按行时长估算</string>
     <!-- 歌词显示翻译开关（同一时间戳的原文 + 译文对照） -->
+    <string name="player_lyric_amll">AMLL 逐字特效</string>
+    <string name="player_lyric_amll_desc">当前句逐字高亮时叠加呼吸缩放与辉光脉动</string>
+    <string name="player_auto_motion_cover">自动应用动态封面</string>
+    <string name="player_auto_motion_cover_desc">切歌时自动在 Apple Music 搜索并应用匹配的动态封面（需联网）；手动恢复默认或选择静态封面的曲目不会被覆盖</string>
+    <string name="player_apple_aurora_always_dark">极光背景保持深色</string>
+    <string name="player_apple_aurora_always_dark_desc">开启后所有曲目都使用深色极光；关闭时浅色封面会切换为浅色极光并自动改用深色文字，深色封面保持深色</string>
     <string name="player_lyric_translation">显示翻译</string>
     <string name="player_lyric_translation_desc">带译文的歌词在主歌词下方显示译文行（同一时间戳的原文 + 译文对照）；关闭后只显示原文</string>
     <string name="player_remember_audio_progress">记住音频播放进度</string>

@@ -303,6 +303,16 @@
     <string name="player_cover_match">Match cover</string>
     <string name="player_cover_restore_default">Restore default cover</string>
     <string name="player_cover_restored">Default cover restored</string>
+    <string name="player_cover_write_back">Save cover.jpg beside audio</string>
+    <string name="player_cover_write_back_done">Saved cover.jpg</string>
+    <string name="player_cover_write_back_failed">Failed to save cover.jpg</string>
+    <string name="player_cover_tab_static">Static</string>
+    <string name="player_cover_tab_motion">Motion</string>
+    <string name="player_cover_motion_badge">Motion</string>
+    <string name="player_cover_motion_hint">Search Apple Music animated artwork</string>
+    <string name="player_cover_motion_empty">No animated artwork found</string>
+    <string name="player_cover_motion_failed">Failed to search animated artwork</string>
+    <string name="player_cover_motion_applied">Animated artwork applied</string>
     <string name="player_cover_match_placeholder">Enter song or artist</string>
     <string name="player_cover_match_hint">Enter keywords to search covers</string>
     <string name="player_cover_match_empty">No cover candidates found</string>
@@ -313,10 +323,17 @@
     <string name="player_lyric_preview_empty">Nothing to preview</string>
     <string name="player_lyric_remove_online">Remove online lyrics</string>
     <string name="player_lyric_online_removed">Online lyrics removed</string>
+    <string name="widget_lyric_desc">Show the current track and lyric line on your home screen</string>
+    <string name="widget_lyric_title_empty">NIplayer · Not playing</string>
+    <string name="widget_lyric_waiting">Waiting for lyrics…</string>
+    <string name="widget_lyric_empty">No lyrics</string>
     <string name="player_lyric_provider_lrclib">LRCLIB</string>
     <string name="player_lyric_provider_netease">NetEase</string>
     <string name="player_lyric_provider_qq">QQ Music</string>
     <string name="player_lyric_provider_kugou">Kugou Music</string>
+    <string name="player_lyric_provider_kuwo">Kuwo Music</string>
+    <string name="player_lyric_provider_apple">Apple Music</string>
+    <string name="player_lyric_no_provider_enabled">Enable at least one lyric source in audio player settings first</string>
 
     <!-- VR look-around -->
     <string name="player_vr">VR Look-around</string>

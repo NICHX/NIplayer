@@ -11,10 +11,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * 顶栏与控件的**着色族**。只有两种取值，与 `AudioPlayerStyle` 是**多对一**关系。
+ * 顶栏与控件的**着色族**，与 `AudioPlayerStyle` 是**多对一**关系。
  *
  * - [MATERIAL]：跟随当前 Material 主题（`onSurface` / `primary` 系）—— 黑胶与简约封面；
- * - [LIGHT_ON_DARK]：固定浅色。Apple 的顶栏与控件压在封面图上，背景明暗不可控，必须用纯白。
+ * - [LIGHT_ON_DARK]：固定浅色（白色）。Apple 深色极光 / 封面图上使用；
+ * - [DARK_ON_LIGHT]：固定深墨色。Apple 浅色极光（浅色封面）上使用，与浅底保证对比度。
  *
  * 为什么用枚举而不是 `Boolean`：组件内部对它的 `when` 是**穷尽**的，
  * 将来新增一族着色时编译器会指出所有待决策处，而不是静默落进 `else`。
@@ -22,7 +23,15 @@ import androidx.compose.ui.unit.dp
 internal enum class ChromeTint {
     MATERIAL,
     LIGHT_ON_DARK,
+    DARK_ON_LIGHT,
 }
+
+/** 浅色极光背景上的前景墨色（替代写死的白色）。 */
+internal val ChromeDarkInk = androidx.compose.ui.graphics.Color(0xFF1C1C1E)
+
+/** 当前着色族在 Apple 极光背景上的前景色。 */
+internal val ChromeTint.appleInk: androidx.compose.ui.graphics.Color
+    get() = if (this == ChromeTint.DARK_ON_LIGHT) ChromeDarkInk else androidx.compose.ui.graphics.Color.White
 
 /**
  * 进度条区的变体。

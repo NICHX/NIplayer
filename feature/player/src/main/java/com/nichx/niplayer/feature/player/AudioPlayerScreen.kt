@@ -18,9 +18,12 @@ import com.nichx.niplayer.designsystem.components.DownloadTargetChooserDialog
 import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.LocalAppMessageController
 import com.nichx.niplayer.designsystem.theme.MotionTokens
+import com.nichx.niplayer.designsystem.theme.NiExtraColors
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,6 +87,8 @@ fun AudioPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 audioPlaybackManager?.loadLrcForCurrentSong()
+                // 设置里刚打开「自动应用动态封面」后回到播放器也能补触发
+                audioPlaybackManager?.requestAutoMotionCover()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -95,6 +100,7 @@ fun AudioPlayerScreen(
     val title by audioPlaybackManager?.currentTitle?.collectAsStateWithLifecycle() ?: remember { mutableStateOf("") }
     val artist by audioPlaybackManager?.currentArtist?.collectAsStateWithLifecycle() ?: remember { mutableStateOf("") }
     val coverPath by audioPlaybackManager?.audioCoverPath?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<String?>(null) }
+    val motionCoverUrl by audioPlaybackManager?.motionCoverUrl?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<String?>(null) }
     // 位置每秒上报一次：这里只**创建** State、不读取值，把"读取"下沉到真正显示的叶子
     // （进度条 / 时间文字 / 歌词），避免整页（含黑胶 Canvas）每秒重组。
     val positionMsState = audioPlaybackManager?.positionMs?.collectAsStateWithLifecycle()
@@ -119,6 +125,7 @@ fun AudioPlayerScreen(
         ?: remember { mutableStateOf(false) }
     var showTranslation by remember { mutableStateOf(PlayerSettings.lyricTranslationEnabled) }
     var perCharLyrics by remember { mutableStateOf(PlayerSettings.lyricPerCharEnabled) }
+    val amllLyricEffects = PlayerSettings.lyricAmllEffectsEnabled
     val playbackError by audioPlaybackManager?.playbackError?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<String?>(null) }
     val showDownloadDialog by viewModel.showDownloadDialog.collectAsStateWithLifecycle()
     // 音频续播提示位置：用户主动打开长音频（有声书等）且已存进度时非 null，弹「继续 / 从头」
@@ -169,6 +176,18 @@ fun AudioPlayerScreen(
 
     // 音频播放器外观：默认读设置，主题切换走「更多 → 外观」二级菜单
     var playerStyle by remember { mutableStateOf(PlayerSettings.audioPlayerStyle) }
+    // Apple 极光色板：只算一次并传给布局（布局不再重复解码），状态栏图标也能据此跟随明暗
+    val applePalette = if (playerStyle == AudioPlayerStyle.APPLE_MUSIC) {
+        rememberAppleArtworkPalette(
+            coverPath = coverPath as? String,
+            fallbackSeed = title.hashCode(),
+            fallbackTint = MaterialTheme.colorScheme.primary,
+            forceDark = PlayerSettings.appleAuroraAlwaysDarkEnabled,
+        )
+    } else {
+        null
+    }
+    val appleAuroraLight = applePalette?.isLight == true
 
     // 切歌 / 切播放模式后刷新相邻封面（随机模式下"下一首"由播放器预定，故预览与实际一致）。
     // 只有黑胶主题会用到相邻封面（左右滑动时的邻居唱片预览）；简约封面不做滑动切歌，
@@ -191,6 +210,10 @@ fun AudioPlayerScreen(
             AudioPlayerStyle.APPLE_MUSIC -> appleMusicStyleName
         }
         messageController.post(NiMessage.info(appearanceSwitchedTemplate.format(Locale.ROOT, nextName)))
+        // 切到 Apple 风格时补触发一次自动动态封面（自动应用只在 Apple 风格下进行）
+        if (next == AudioPlayerStyle.APPLE_MUSIC) {
+            audioPlaybackManager?.requestAutoMotionCover()
+        }
     }
 
     var showLyrics by remember { mutableStateOf(false) }
@@ -228,6 +251,17 @@ fun AudioPlayerScreen(
     // 横屏沉浸全屏：隐藏系统状态栏与手势条，让唱片在无系统栏干扰下真正居中；
     // 轻扫屏幕边缘可临时唤出系统栏。退出横屏（回竖屏/离开页面）时恢复系统栏。
     val activity = LocalActivity.current
+    // 状态栏图标明暗：Apple 浅色极光上用深色图标；其余情况沿用应用主题口径
+    val appDarkTheme = NiExtraColors.current.isDark
+    val lightSystemBars = appleAuroraLight || !appDarkTheme
+    DisposableEffect(activity, lightSystemBars, appDarkTheme) {
+        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.isAppearanceLightStatusBars = lightSystemBars
+        onDispose {
+            // 离开播放器 / 切回其它外观后恢复为 MainActivity 按应用主题设置的口径
+            controller?.isAppearanceLightStatusBars = !appDarkTheme
+        }
+    }
     DisposableEffect(isLandscape) {
         if (isLandscape) {
             val window = activity?.window
@@ -263,7 +297,9 @@ fun AudioPlayerScreen(
         ) { style ->
             when (style) {
                 AudioPlayerStyle.APPLE_MUSIC -> Box(
-                    modifier = Modifier.fillMaxSize().background(Color(0xFF121212)),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(if (appleAuroraLight) Color(0xFFEDEDF0) else Color(0xFF121212)),
                 )
                 AudioPlayerStyle.GLASS -> CoverBlurBackground(coverData = coverPath)
                 AudioPlayerStyle.VINYL -> BackgroundLayer(coverData = coverPath)
@@ -304,6 +340,7 @@ fun AudioPlayerScreen(
             lyricSources = lyricSources,
             selectedLyricSource = selectedLyricSource,
             perCharLyrics = perCharLyrics,
+            amllLyricEffects = amllLyricEffects,
             selectedHasWordTiming = selectedLyricSource in wordTimedLyricSources,
         )
         val uiActions = AudioPlayerActions(
@@ -339,19 +376,30 @@ fun AudioPlayerScreen(
             },
         )
 
-        if (isLandscape) {
-            LandscapeLayout(state = uiState, actions = uiActions, style = playerStyle)
-        } else {
-            PortraitLayout(state = uiState, actions = uiActions, style = playerStyle)
+        CompositionLocalProvider(LocalMotionCoverUrl provides motionCoverUrl) {
+            if (isLandscape) {
+                LandscapeLayout(
+                    state = uiState,
+                    actions = uiActions,
+                    style = playerStyle,
+                    providedApplePalette = applePalette,
+                )
+            } else {
+                PortraitLayout(
+                    state = uiState,
+                    actions = uiActions,
+                    style = playerStyle,
+                    providedApplePalette = applePalette,
+                )
+            }
         }
 
-        val darkPlayerChrome = playerStyle == AudioPlayerStyle.APPLE_MUSIC
         PlaylistSheet(
             show = showPlaylist && playlist.isNotEmpty(),
             playlist = playlist,
             currentIndex = currentIndex,
             playMode = playMode,
-            forceDarkSurface = darkPlayerChrome,
+            forceDarkSurface = false,
             onDismiss = { showPlaylist = false },
             onPlayAtIndex = { index -> viewModel.playAtIndex(index) },
         )
@@ -359,7 +407,7 @@ fun AudioPlayerScreen(
         if (showLyricOptions) {
             LyricOptionsSheet(
                 ui = LyricOptionsUi(
-                    forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC,
+                    forceDarkSurface = false,
                     showTranslation = showTranslation,
                     hasTranslation = hasTranslation,
                     perCharLyrics = perCharLyrics,
@@ -393,13 +441,13 @@ fun AudioPlayerScreen(
         }
 
         if (showLyricSearch) {
-            LyricSearchSheet(onDismiss = { showLyricSearch = false }, forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC)
+            LyricSearchSheet(onDismiss = { showLyricSearch = false }, forceDarkSurface = false)
         }
 
         if (showCoverSearch) {
             CoverSearchSheet(
                 onDismiss = { showCoverSearch = false },
-                forceDarkSurface = playerStyle == AudioPlayerStyle.APPLE_MUSIC,
+                forceDarkSurface = false,
                 hasMatchedCover = hasMatchedCover,
             )
         }

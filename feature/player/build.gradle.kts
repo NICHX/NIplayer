@@ -58,6 +58,7 @@ dependencies {
     implementation(project(":core:sync"))
     // Media3：media3-ui(SubtitleView) + media3-common(Cue/MimeTypes)，外挂字幕渲染所需
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
     implementation(libs.media3.common)
     implementation(libs.media3.session)

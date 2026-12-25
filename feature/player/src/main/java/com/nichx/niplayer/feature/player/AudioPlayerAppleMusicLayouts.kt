@@ -3,6 +3,9 @@ package com.nichx.niplayer.feature.player
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -10,6 +13,13 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,6 +91,8 @@ import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.nichx.niplayer.designsystem.components.NiGeneratedCoverArt
+import com.nichx.niplayer.feature.player.theme.ChromeTint
+import com.nichx.niplayer.feature.player.theme.appleInk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.floor
@@ -143,13 +155,30 @@ private const val APPLE_MESH_SCRIM_BOTTOM = 0.42f
 
 /** 还没读到封面颜色时的底色，不是任何人选的颜色。 */
 private val AppleBackdropFallback = Color(0xFF121212)
+/** 浅色极光下的兜底底色（深底 0x121212 的浅色对应）。 */
+private val AppleBackdropFallbackLight = Color(0xFFEDEDF0)
 
 /** 封面底部向上溶解进背景的比例：比参考更紧一些，让封面主体保持清晰。 */
 private const val APPLE_COVER_DISSOLVE_FRACTION = 0.34f
 
+/** 切歌过渡：旧封面/旧标题淡出、新内容淡入并轻微推近的时长（ms）。 */
+private const val APPLE_TRACK_FADE_IN_MS = 320
+private const val APPLE_TRACK_FADE_OUT_MS = 220
+private const val APPLE_TITLE_FADE_IN_MS = 280
+private const val APPLE_TITLE_FADE_OUT_MS = 180
+
 /** 会话内最近的封面网格（每个 32×32 ARGB 仅 4KB）。 */
 private val appleMeshCache = object : LinkedHashMap<String, ImageBitmap>(0, 0.75f, true) {
     override fun removeEldestEntry(eldest: Map.Entry<String, ImageBitmap>) = size > 8
+}
+
+// 组合（主线程）读取、LaunchedEffect（IO 线程）写入：accessOrder 的 LinkedHashMap 必须加锁
+private fun appleMeshCacheGet(key: String): ImageBitmap? = synchronized(appleMeshCache) {
+    appleMeshCache[key]
+}
+
+private fun appleMeshCachePut(key: String, mesh: ImageBitmap) {
+    synchronized(appleMeshCache) { appleMeshCache[key] = mesh }
 }
 
 /**
@@ -166,6 +195,7 @@ internal fun AppleArtworkMeshBackdrop(
     mesh: ImageBitmap?,
     seam: Dp,
     modifier: Modifier = Modifier,
+    lightTone: Boolean = false,
 ) {
     // 屏上的网格与正在淡入的网格分开持有：交叉淡入的是一对位图，不是一对颜色，
     // 旧的那张要一直画到淡完为止。
@@ -189,20 +219,37 @@ internal fun AppleArtworkMeshBackdrop(
         shown = next
         incoming = null
     }
-    Canvas(modifier = modifier.fillMaxSize().background(AppleBackdropFallback)) {
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (lightTone) AppleBackdropFallbackLight else AppleBackdropFallback),
+    ) {
         val seamY = seam.toPx().coerceIn(0f, size.height)
         shown?.let { drawAppleMesh(it, seamY, 1f) }
         // 在 draw 里读 Animatable：只让绘制失效，不带上组合。
         incoming?.let { drawAppleMesh(it, seamY, fade.value) }
-        // 只压到白字可读为止：封面本身深的地方就该留深。
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.Black.copy(alpha = APPLE_MESH_SCRIM_TOP),
-                    Color.Black.copy(alpha = APPLE_MESH_SCRIM_BOTTOM),
+        if (lightTone) {
+            // 浅底：不再压黑兜底白字，改用极轻的白色薄雾让下半屏更柔和（配深色 ink 前景）
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.White.copy(alpha = 0.02f),
+                        0.55f to Color.White.copy(alpha = 0.08f),
+                        1f to Color.White.copy(alpha = 0.16f),
+                    ),
                 ),
-            ),
-        )
+            )
+        } else {
+            // 只压到白字可读为止：封面本身深的地方就该留深。
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = APPLE_MESH_SCRIM_TOP),
+                        Color.Black.copy(alpha = APPLE_MESH_SCRIM_BOTTOM),
+                    ),
+                ),
+            )
+        }
     }
 }
 
@@ -248,9 +295,17 @@ private fun DrawScope.drawAppleMesh(image: ImageBitmap, seamY: Float, alpha: Flo
     }
 }
 
+/** 封面横幅的一次「场景」：切歌后封面或动态封面地址变化时触发过渡。 */
+private data class AppleBannerScene(
+    val coverData: Any?,
+    val motionUrl: String?,
+)
+
 /**
  * Apple Music 风格的封面：**全宽、贴顶**（一直画到状态栏背后），底部
  * [APPLE_COVER_DISSOLVE_FRACTION] 的比例向上溶解进背景网格，没有硬边。
+ *
+ * 切歌时旧封面淡出、新封面淡入并轻微推近（淡出快于淡入，避免两层同时过实）。
  */
 @Composable
 internal fun AppleMusicCoverBanner(
@@ -259,7 +314,18 @@ internal fun AppleMusicCoverBanner(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    Box(
+    val scene = AppleBannerScene(coverData, LocalMotionCoverUrl.current)
+    AnimatedContent(
+        targetState = scene,
+        transitionSpec = {
+            val enter = tween<Float>(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing)
+            val exit = tween<Float>(APPLE_TRACK_FADE_OUT_MS, easing = FastOutSlowInEasing)
+            (
+                fadeIn(enter) + scaleIn(enter, initialScale = 1.05f)
+                ) togetherWith (
+                fadeOut(exit) + scaleOut(exit, targetScale = 0.985f)
+                ) using SizeTransform(clip = false)
+        },
         modifier = modifier
             .fillMaxWidth()
             .height(height)
@@ -276,13 +342,25 @@ internal fun AppleMusicCoverBanner(
                     blendMode = BlendMode.DstIn,
                 )
             },
-    ) {
-        if (coverData != null) {
-            val request = remember(coverData) { appleCoverRequest(context, coverData) }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+        contentAlignment = Alignment.Center,
+        label = "appleCoverBanner",
+    ) { current ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height),
+        ) {
+            if (current.coverData != null) {
+                val request = remember(current.coverData) { appleCoverRequest(context, current.coverData) }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            MotionCoverVideo(
+                url = current.motionUrl,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -297,27 +375,31 @@ internal fun AppleMusicCoverBanner(
  */
 @Composable
 internal fun rememberAppleArtworkMesh(coverPath: String?): ImageBitmap? {
-    var mesh by remember(coverPath) { mutableStateOf(coverPath?.let(appleMeshCache::get)) }
-    LaunchedEffect(coverPath) {
-        if (coverPath.isNullOrBlank() || mesh != null) return@LaunchedEffect
+    // 版本化路径（带 `?t=`）用作缓存 key：动态封面 / 重匹配覆盖同一缓存文件时能重新生成网格；
+    // 真正解码文件前再剥掉查询串，否则 BitmapFactory 找不到文件。
+    val version = coverPath?.takeIf { it.isNotBlank() }
+    val decodePath = version?.stripCoverCacheBuster()?.takeIf { it.isNotBlank() }
+    var mesh by remember(version) { mutableStateOf(version?.let(::appleMeshCacheGet)) }
+    LaunchedEffect(version) {
+        if (version == null || decodePath == null || mesh != null) return@LaunchedEffect
         val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(coverPath, bounds)
+                BitmapFactory.decodeFile(decodePath, bounds)
                 var sample = 1
                 while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= APPLE_MESH_DECODE_PX) {
                     sample *= 2
                 }
                 BitmapFactory.decodeFile(
-                    coverPath,
+                    decodePath,
                     BitmapFactory.Options().apply { inSampleSize = sample },
                 )
             }.getOrNull()
         } ?: return@LaunchedEffect
-        val found = withContext(Dispatchers.Default) { appleMeshOf(decoded, coverPath.hashCode()) }
+        val found = withContext(Dispatchers.Default) { appleMeshOf(decoded, decodePath.hashCode()) }
         decoded.recycle()
         if (found != null) {
-            appleMeshCache[coverPath] = found
+            appleMeshCachePut(version, found)
             mesh = found
         }
     }
@@ -478,14 +560,33 @@ internal fun AppleMusicArtwork(
             shape = shape,
             modifier = Modifier.fillMaxSize(),
         )
-        if (coverData != null) {
-            val request = remember(coverData) { appleCoverRequest(context, coverData) }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+        // 切歌时封面交叉淡入淡出（旧图淡出更快，新图轻微推近）
+        AnimatedContent(
+            targetState = coverData,
+            transitionSpec = {
+                val enter = tween<Float>(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing)
+                val exit = tween<Float>(APPLE_TRACK_FADE_OUT_MS, easing = FastOutSlowInEasing)
+                (
+                    fadeIn(enter) + scaleIn(enter, initialScale = 1.04f)
+                    ) togetherWith (
+                    fadeOut(exit) + scaleOut(exit, targetScale = 0.985f)
+                    ) using SizeTransform(clip = false)
+            },
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+            label = "appleArtworkCover",
+        ) { cover ->
+            if (cover != null) {
+                val request = remember(cover) { appleCoverRequest(context, cover) }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize())
+            }
         }
         // 参考里封面卡带一圈很细的浅色描边（画在图片之上）
         Box(
@@ -506,92 +607,125 @@ internal fun AppleMusicThumbnail(coverData: Any?, modifier: Modifier = Modifier)
             .clip(shape)
             .background(Color(0xFF1C1C1E)),
     ) {
-        if (coverData != null) {
-            val request = remember(coverData) { appleCoverRequest(context, coverData, sizePx = 160) }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.MusicNote,
+        Crossfade(
+            targetState = coverData,
+            animationSpec = tween(APPLE_TRACK_FADE_IN_MS, easing = FastOutSlowInEasing),
+            modifier = Modifier.fillMaxSize(),
+            label = "appleThumbnail",
+        ) { cover ->
+            if (cover != null) {
+                val request = remember(cover) { appleCoverRequest(context, cover, sizePx = 160) }
+                AsyncImage(
+                    model = request,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.3f),
-                    modifier = Modifier.size(20.dp),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.3f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
 }
 
-/** Apple Music 风格歌名 + 艺术家：左对齐、白色，歌名加粗。[compact] 用于歌词页顶部的信息条。 */
+/** Apple Music 风格歌名 + 艺术家：左对齐，歌名加粗；[inkColor] 随极光明暗取白或深墨色。[compact] 用于歌词页顶部的信息条。 */
 @Composable
 internal fun AppleTrackTitle(
     title: String,
     artist: String,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    inkColor: Color = Color.White,
 ) {
-    Column(modifier = modifier) {
-        Text(
-            text = title,
-            style = if (compact) {
-                MaterialTheme.typography.titleSmall
-            } else {
-                // 参照 BitChord：歌名 20sp 粗体白
-                MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp)
-            },
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        // 本地文件常常「歌名 = 艺术家 = 文件名」，两行同一句话就是「双层歌名」，
-        // 重复的那行没有信息量，直接省掉。
-        if (artist.isNotEmpty() && !artist.equals(title, ignoreCase = true)) {
-            Spacer(modifier = Modifier.height(2.dp))
+    // 切歌时歌名/艺术家轻推入淡入，旧内容上移淡出；与封面/背景的交叉淡入同一节奏
+    AnimatedContent(
+        targetState = title to artist,
+        transitionSpec = {
+            (
+                fadeIn(
+                    tween(APPLE_TITLE_FADE_IN_MS, delayMillis = 20, easing = FastOutSlowInEasing),
+                ) + slideInVertically(
+                    tween(APPLE_TITLE_FADE_IN_MS, delayMillis = 20, easing = FastOutSlowInEasing),
+                ) { it / 6 }
+                ) togetherWith (
+                fadeOut(
+                    tween(APPLE_TITLE_FADE_OUT_MS, easing = FastOutSlowInEasing),
+                ) + slideOutVertically(
+                    tween(APPLE_TITLE_FADE_OUT_MS, easing = FastOutSlowInEasing),
+                ) { -it / 8 }
+                ) using SizeTransform(clip = false)
+        },
+        modifier = modifier,
+        contentAlignment = Alignment.CenterStart,
+        label = "appleTrackTitle",
+    ) { (displayTitle, displayArtist) ->
+        Column(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = artist,
+                text = displayTitle,
                 style = if (compact) {
-                    MaterialTheme.typography.bodySmall
+                    MaterialTheme.typography.titleSmall
                 } else {
-                    // 参照 BitChord：艺术家同为 20sp Medium，透明度 0.55
-                    MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    // 参照 BitChord：歌名 20sp 粗体
+                    MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp)
                 },
-                color = Color.White.copy(alpha = 0.55f),
+                fontWeight = FontWeight.Bold,
+                color = inkColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // 本地文件常常「歌名 = 艺术家 = 文件名」，两行同一句话就是「双层歌名」，
+            // 重复的那行没有信息量，直接省掉。
+            if (displayArtist.isNotEmpty() && !displayArtist.equals(displayTitle, ignoreCase = true)) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = displayArtist,
+                    style = if (compact) {
+                        MaterialTheme.typography.bodySmall
+                    } else {
+                        // 参照 BitChord：艺术家同为 20sp Medium，透明度 0.55
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    },
+                    color = inkColor.copy(alpha = 0.6f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
-/** Apple 封面页的悬浮返回按钮（浅色圆底 + 白色箭头）。 */
+/** Apple 封面页的悬浮返回按钮（圆底 + 箭头，配色随 [inkColor] 适配浅/深极光）。 */
 @Composable
 internal fun AppleMusicBackButton(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    inkColor: Color = Color.White,
 ) {
+    val lightBackdrop = inkColor.flowLuminance() < 0.5f
     Box(
         modifier = modifier
             .statusBarsPadding()
             .padding(start = 12.dp, top = 8.dp)
             .size(40.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.16f))
+            .background(inkColor.copy(alpha = if (lightBackdrop) 0.10f else 0.16f))
             .clickable(onClick = onBack),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
             contentDescription = stringResource(R.string.player_back),
-            tint = Color.White,
+            tint = inkColor,
             modifier = Modifier.size(20.dp),
         )
     }
@@ -607,7 +741,9 @@ internal fun AppleProgressSection(
     durationMs: Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    tint: ChromeTint = ChromeTint.LIGHT_ON_DARK,
 ) {
+    val ink = tint.appleInk
     val duration = durationMs.coerceAtLeast(1L)
     val currentPositionMs = positionMs.value
     var dragging by remember { mutableStateOf(false) }
@@ -633,6 +769,7 @@ internal fun AppleProgressSection(
                     dragging = false
                 }
             },
+            ink = ink,
         )
         // 进度条的触控区比可见条高得多，时间标签上提贴回条下
         Row(
@@ -644,12 +781,12 @@ internal fun AppleProgressSection(
             Text(
                 text = formatDurationShort(displayMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.55f),
+                color = ink.copy(alpha = 0.6f),
             )
             Text(
                 text = "-" + formatDurationShort(remainingMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.55f),
+                color = ink.copy(alpha = 0.6f),
             )
         }
     }
@@ -665,6 +802,7 @@ private fun AppleThinSlider(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    ink: Color = Color.White,
 ) {
     val idleHeight = 7.dp
     val activeHeight = 12.dp
@@ -717,11 +855,11 @@ private fun AppleThinSlider(
                 .height(height),
         ) {
             val radius = CornerRadius(size.height / 2f)
-            drawRoundRect(color = Color.White.copy(alpha = 0.26f), cornerRadius = radius)
+            drawRoundRect(color = ink.copy(alpha = 0.26f), cornerRadius = radius)
             val filled = size.width * value.coerceIn(0f, 1f)
             if (filled > 0f) {
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = ink.copy(alpha = 0.92f),
                     size = Size(
                         width = filled.coerceAtLeast(size.height).coerceAtMost(size.width),
                         height = size.height,

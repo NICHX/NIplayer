@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nichx.niplayer.feature.player.theme.ChromeSpec
 import com.nichx.niplayer.feature.player.theme.ChromeTint
+import com.nichx.niplayer.feature.player.theme.ChromeDarkInk
 
 
 /** 播放器顶栏"更多"下拉菜单的页面态（单一玻璃菜单原地切换，避免子菜单开合时闪烁）。 */
@@ -102,10 +103,12 @@ internal fun TopBarActions(
     val moreContainerColor = when (chrome.tint) {
         ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.08f)
         ChromeTint.LIGHT_ON_DARK -> Color.White.copy(alpha = 0.16f)
+        ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk.copy(alpha = 0.10f)
     }
     val moreIconColor = when (chrome.tint) {
         ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.8f)
         ChromeTint.LIGHT_ON_DARK -> Color.White
+        ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk
     }
     val moreIcon = chrome.moreIcon
     val moreIconSize = chrome.moreIconSize
@@ -177,7 +180,7 @@ internal fun TopBarActions(
                 contentVersion = menuPage,
             ) {
                 // 玻璃下拉菜单颜色按面板实际明暗自适应（浅色主题压在深色播放器上时自动转浅色字）
-                val menuPalette = rememberNiAdaptiveContentColors(forceDarkSurface = chrome.tint == ChromeTint.LIGHT_ON_DARK)
+                val menuPalette = rememberNiAdaptiveContentColors()
                 val onSurface = menuPalette.textPrimary
                 val onSurfaceVariant = menuPalette.textSecondary
                 val primary = menuPalette.accent
@@ -600,10 +603,12 @@ internal fun TopBar(
     val backContainerColor = when (chrome.tint) {
         ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.08f)
         ChromeTint.LIGHT_ON_DARK -> Color.Transparent
+        ChromeTint.DARK_ON_LIGHT -> Color.Transparent
     }
     val iconTint = when (chrome.tint) {
         ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.8f)
         ChromeTint.LIGHT_ON_DARK -> Color.White.copy(alpha = 0.9f)
+        ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk.copy(alpha = 0.9f)
     }
     Row(
         modifier = Modifier
@@ -635,6 +640,7 @@ internal fun TopBar(
                 color = when (chrome.tint) {
                     ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.9f)
                     ChromeTint.LIGHT_ON_DARK -> Color.White.copy(alpha = 0.9f)
+                    ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk.copy(alpha = 0.9f)
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

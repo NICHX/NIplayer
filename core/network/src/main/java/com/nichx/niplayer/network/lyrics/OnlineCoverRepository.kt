@@ -3,6 +3,13 @@ package com.nichx.niplayer.network.lyrics
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** 在线封面来源。 */
+enum class CoverProvider {
+    NETEASE,
+    QQ_MUSIC,
+    APPLE_MUSIC,
+}
+
 /**
  * 在线封面候选。
  *
@@ -15,7 +22,7 @@ import javax.inject.Singleton
  */
 data class CoverCandidate(
     val id: String,
-    val provider: LyricProvider,
+    val provider: CoverProvider,
     val title: String,
     val artist: String,
     val album: String?,

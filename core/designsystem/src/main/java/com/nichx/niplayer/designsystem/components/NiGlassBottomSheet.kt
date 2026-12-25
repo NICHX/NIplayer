@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -77,9 +79,16 @@ fun NiGlassBottomSheet(
     // 返回键统一由其宿主 NiGlassOverlayHost 处理（此处不再自注册 BackHandler）：
     // 避免返回手势期间回调栈中的 BackHandler 被动态移除导致 predictive back 状态不一致卡死。
 
-    // 面板最大高度：窗口的 80%
-    val maxHeight = with(LocalDensity.current) {
-        (LocalWindowInfo.current.containerSize.height * 0.8f).toDp()
+    // 面板最大高度：窗口的 80%；键盘弹出时还要让出键盘高度与顶部留白，
+    // 否则面板底部上移后内容高度仍按整窗计算，顶部（标题/搜索框）会被顶出屏幕。
+    val density = LocalDensity.current
+    val containerHeightPx = LocalWindowInfo.current.containerSize.height
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val maxHeight = with(density) {
+        val defaultMax = containerHeightPx * 0.8f
+        val aboveIme = (containerHeightPx - imeBottomPx).toFloat()
+        val withIme = (aboveIme - 16.dp.toPx()).coerceAtLeast(240.dp.toPx())
+        minOf(defaultMax, withIme).coerceAtMost(containerHeightPx.toFloat()).toDp()
     }
     // 面板半透明底色（backdrop 真模糊路径）与顶部圆角，先在 @Composable 作用域内求值
     val panelSurface = niGlassPanelSurfaceColor()
@@ -89,7 +98,8 @@ fun NiGlassBottomSheet(
         topEnd = NiGlassSheetCornerRadius,
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // 键盘弹出时整体上移，避免搜索框 / 候选列表被 IME 遮挡
+    Box(modifier = modifier.fillMaxSize().imePadding()) {
         // 玻璃面板：仅面板本身自下而上滑入/滑出。
         // 压暗层由根宿主（NiGlassOverlayHost）统一提供：每个浮层各带一层压暗会在
         // 浮层交接时叠加出亮度闪动，故此处不再自绘压暗层。

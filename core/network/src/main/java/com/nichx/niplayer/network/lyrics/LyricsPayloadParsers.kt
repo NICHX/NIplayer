@@ -25,6 +25,37 @@ internal object LyricsPayloadParsers {
         return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
     }
 
+    /**
+     * 酷我搜索接口返回的是单引号 JS 对象（非严格 JSON），统一转换为严格 JSON 供 Moshi 解析。
+     */
+    fun convertSingleQuotedToJson(raw: String): String {
+        val text = stripJsonpOrWrapper(raw)
+        return SingleQuotedRegex.replace(text) { match ->
+            val content = match.groupValues[1]
+                .replace("\\'", "'")
+                .replace("\"", "\\\"")
+            "\"$content\""
+        }
+    }
+
+    private val SingleQuotedRegex = Regex("'((?:\\\\.|[^'\\\\])*)'")
+
+    /** 将酷我 lrclist（秒字符串 + 行文本）拼装为标准 LRC 文本。 */
+    fun buildLrcFromKuwo(lines: List<KuwoLyricLineDto>): String {
+        val entries = lines.mapNotNull { line ->
+            val seconds = line.time?.trim()?.toDoubleOrNull() ?: return@mapNotNull null
+            val text = unescapeHtml(line.lineLyric.orEmpty()).replace("\r", "").replace("\n", " ")
+            if (text.isBlank()) return@mapNotNull null
+            val centis = (seconds * 100).toInt().coerceAtLeast(0)
+            val mm = centis / 6000
+            val ss = (centis % 6000) / 100
+            val cc = centis % 100
+            val stamp = String.format(java.util.Locale.US, "[%02d:%02d.%02d]", mm, ss, cc)
+            seconds to (stamp + text)
+        }.sortedBy { it.first }
+        return entries.joinToString("\n") { it.second }
+    }
+
     /** 解码酷狗音乐下载接口返回的 Base64 文本（UTF-8）。 */
     fun decodeKugouText(raw: String?): String {
         val text = raw?.trim().orEmpty()

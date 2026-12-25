@@ -61,6 +61,16 @@ private val accentCache = object : LinkedHashMap<String, CoverAccent?>(0, 0.75f,
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CoverAccent?>) = size > 12
 }
 
+private fun accentCacheGet(key: String): CoverAccent? = synchronized(accentCache) { accentCache[key] }
+
+private fun accentCachePut(key: String, accent: CoverAccent?) {
+    synchronized(accentCache) { accentCache[key] = accent }
+}
+
+private fun accentCacheContains(key: String): Boolean = synchronized(accentCache) {
+    accentCache.containsKey(key)
+}
+
 /**
  * 读取 [coverPath] 的封面并算出「简约封面」的强调色；未就绪 / 无封面 / 灰阶封面时返回 null，
  * 由调用方回落到主题色。
@@ -72,19 +82,28 @@ private val accentCache = object : LinkedHashMap<String, CoverAccent?>(0, 0.75f,
  */
 @Composable
 internal fun rememberCoverAccent(coverPath: String?, dark: Boolean): CoverAccent? {
-    val path = coverPath?.takeIf { it.isNotBlank() }
-    val key = path?.let { "$dark|$it" }
-    var accent by remember(key) { mutableStateOf(key?.let(accentCache::get)) }
+    // 版本化路径（带 `?t=`）作缓存 key：封面文件被覆盖后能重新取色；解码前剥掉查询串
+    val version = coverPath?.takeIf { it.isNotBlank() }
+    val decodePath = version?.stripCoverCacheBuster()?.takeIf { it.isNotBlank() }
+    val key = version?.let { "$dark|$it" }
+    // 不按 key 重置：新版本解码前保留旧强调色，避免闪回主题色
+    var accent by remember { mutableStateOf<CoverAccent?>(null) }
     LaunchedEffect(key) {
-        if (path == null || key == null) return@LaunchedEffect
-        if (accentCache.containsKey(key)) return@LaunchedEffect
-        val computed = withContext(Dispatchers.IO) {
-            runCatching { decodeAccent(path, dark) }.getOrNull()
+        if (decodePath == null || key == null) {
+            accent = null
+            return@LaunchedEffect
         }
-        accentCache[key] = computed
+        if (accentCacheContains(key)) {
+            accent = accentCacheGet(key)
+            return@LaunchedEffect
+        }
+        val computed = withContext(Dispatchers.IO) {
+            runCatching { decodeAccent(decodePath, dark) }.getOrNull()
+        }
+        accentCachePut(key, computed)
         accent = computed
     }
-    return accent
+    return if (version == null || key == null) null else (accent ?: accentCacheGet(key))
 }
 
 private fun decodeAccent(path: String, dark: Boolean): CoverAccent? {

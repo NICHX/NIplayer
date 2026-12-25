@@ -304,6 +304,16 @@
     <string name="player_cover_match">匹配封面</string>
     <string name="player_cover_restore_default">恢复默认封面</string>
     <string name="player_cover_restored">已恢复默认封面</string>
+    <string name="player_cover_write_back">写入同目录 cover.jpg</string>
+    <string name="player_cover_write_back_done">已写入 cover.jpg</string>
+    <string name="player_cover_write_back_failed">写入 cover.jpg 失败</string>
+    <string name="player_cover_tab_static">静态封面</string>
+    <string name="player_cover_tab_motion">动态封面</string>
+    <string name="player_cover_motion_badge">动态</string>
+    <string name="player_cover_motion_hint">搜索 Apple Music 动态封面</string>
+    <string name="player_cover_motion_empty">未找到可用动态封面</string>
+    <string name="player_cover_motion_failed">动态封面搜索失败</string>
+    <string name="player_cover_motion_applied">已应用动态封面</string>
     <string name="player_cover_match_placeholder">输入歌名或歌手</string>
     <string name="player_cover_match_hint">输入关键词搜索封面</string>
     <string name="player_cover_match_empty">未找到封面候选</string>
@@ -314,10 +324,17 @@
     <string name="player_lyric_preview_empty">无可显示的歌词</string>
     <string name="player_lyric_remove_online">移除在线歌词</string>
     <string name="player_lyric_online_removed">已移除在线歌词</string>
+    <string name="widget_lyric_desc">在桌面显示当前播放歌曲与歌词</string>
+    <string name="widget_lyric_title_empty">NIplayer · 未播放</string>
+    <string name="widget_lyric_waiting">等待歌词…</string>
+    <string name="widget_lyric_empty">暂无歌词</string>
     <string name="player_lyric_provider_lrclib">LRCLIB</string>
     <string name="player_lyric_provider_netease">网易云音乐</string>
     <string name="player_lyric_provider_qq">QQ 音乐</string>
     <string name="player_lyric_provider_kugou">酷狗音乐</string>
+    <string name="player_lyric_provider_kuwo">酷我音乐</string>
+    <string name="player_lyric_provider_apple">Apple Music</string>
+    <string name="player_lyric_no_provider_enabled">请先在音频播放器设置中启用至少一个歌词来源</string>
 
     <!-- VR 环视 -->
     <string name="player_vr">VR 环视</string>

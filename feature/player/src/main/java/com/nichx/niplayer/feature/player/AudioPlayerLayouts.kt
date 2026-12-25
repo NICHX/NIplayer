@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
@@ -83,6 +84,8 @@ import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.designsystem.motion.LocalNiReduceMotion
 import com.nichx.niplayer.designsystem.theme.MotionTokens
 import com.nichx.niplayer.designsystem.theme.NiExtraColors
+import com.nichx.niplayer.feature.player.theme.AppleLyrics
+import com.nichx.niplayer.feature.player.theme.ChromeDarkInk
 import com.nichx.niplayer.feature.player.theme.ChromeTint
 import com.nichx.niplayer.feature.player.theme.PlayerSkeleton
 import com.nichx.niplayer.feature.player.theme.themeOf
@@ -144,6 +147,9 @@ private const val APPLE_FLOW_OVERLAY_ALPHA = 0.85f
 
 /** 歌词层在「切出歌词页」后保留的时长（ms）：覆盖退场动画后再卸载，避免退场途中断帧。 */
 private const val APPLE_LYRICS_LAYER_EXIT_MS = 420L
+
+/** 切歌后 Apple 歌词轻微淡入的时长（ms）。 */
+private const val APPLE_LYRICS_TRACK_FADE_MS = 320
 
 /** 甩动切歌：松手瞬间的横向速度超过该值（px/s）即视为「甩动」，即使位移没到阈值也切歌。 */
 private const val FLICK_VELOCITY_PX_PER_S = 900f
@@ -235,6 +241,7 @@ internal fun PortraitLayout(
     state: AudioPlayerUiState,
     actions: AudioPlayerActions,
     style: AudioPlayerStyle = AudioPlayerStyle.APPLE_MUSIC,
+    providedApplePalette: AppleArtworkPalette? = null,
 ) {
     // 把两个 holder 摊平回局部名字：函数体是既有实现，逐处改名会产出几百行难以复核的 diff，
     // 而这段代码没有单测、只能靠真机验证。摊平后函数体**一字未动**，回归风险为零。
@@ -253,14 +260,11 @@ internal fun PortraitLayout(
     ) = actions
 
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val theme = themeOf(style)
+    val baseTheme = themeOf(style)
     // 「这块 UI 属于哪个主题」一律问骨架，不问 style —— 骨架是 3 值枚举、在 themeOf 处穷尽映射，
     // 新增主题时编译器会在那里点名；原先的 `style == APPLE_MUSIC` 会让新主题静默走错分支。
-    val isAppleSkeleton = theme.skeleton == PlayerSkeleton.APPLE_BANNER
-    val isCardSkeleton = theme.skeleton == PlayerSkeleton.CARD
-    val titleColor = if (isAppleSkeleton) Color.White else onSurface
-    val secondaryColor =
-        if (isAppleSkeleton) Color.White.copy(alpha = 0.6f) else onSurface.copy(alpha = 0.6f)
+    val isAppleSkeleton = baseTheme.skeleton == PlayerSkeleton.APPLE_BANNER
+    val isCardSkeleton = baseTheme.skeleton == PlayerSkeleton.CARD
 
     // Apple 歌词页：底部控件（进度 + 传输键）一段时间无操作后自动收起，整页交给歌词。
     // controlsActivityGeneration 让「滚动等交互」也能把计时器重新计时（否则控件已可见时不会再续期）。
@@ -291,12 +295,38 @@ internal fun PortraitLayout(
     // Apple 封面页：封面自身的颜色网格 + 全宽贴顶的封面（参照 BitChord）。
     // 网格由封面从小图解码后算一次并缓存，不涉及整屏 RenderEffect。
     val appleMesh = if (isAppleSkeleton) rememberAppleArtworkMesh(coverFile) else null
-    // 动态流光背景用的 9 色取色（无封面时是兜底配色）
-    val applePalette = if (isAppleSkeleton) {
-        rememberAppleArtworkPalette(coverFile)
+    // 动态流光背景用的 9 色取色（无封面时是兜底配色）；浅色封面自动切换浅底色板。
+    // 优先用外层传入的同一份色板（避免重复解码，也让状态栏图标能跟随极光明暗）。
+    val applePalette = providedApplePalette ?: if (isAppleSkeleton) {
+        rememberAppleArtworkPalette(
+            coverPath = coverFile,
+            fallbackSeed = title.hashCode(),
+            fallbackTint = MaterialTheme.colorScheme.primary,
+            forceDark = PlayerSettings.appleAuroraAlwaysDarkEnabled,
+        )
     } else {
-        AppleArtworkPalette.Fallback
+        AppleArtworkPalette.fallback(title.hashCode(), MaterialTheme.colorScheme.primary)
     }
+    // 浅色极光：前景由白色切换成深墨色（顶栏 / 控件 / 歌名 / 歌词 / 进度条统一跟随）
+    val appleLight = isAppleSkeleton && applePalette.isLight
+    val appleInk = if (appleLight) ChromeDarkInk else Color.White
+    val appleLyricsTheme = if (appleLight) {
+        // 深色文字在浅底上不需要白字辉光，去掉光晕保持干净
+        AppleLyrics.copy(glowAlphaPerFocus = 0f, glow = null)
+    } else {
+        baseTheme.lyrics
+    }
+    val theme = if (appleLight) {
+        baseTheme.copy(
+            chrome = baseTheme.chrome.copy(tint = ChromeTint.DARK_ON_LIGHT),
+            control = baseTheme.control.copy(tint = ChromeTint.DARK_ON_LIGHT),
+        )
+    } else {
+        baseTheme
+    }
+    val titleColor = if (isAppleSkeleton) appleInk else onSurface
+    val secondaryColor =
+        if (isAppleSkeleton) appleInk.copy(alpha = 0.65f) else onSurface.copy(alpha = 0.6f)
 
     // 简约封面：强调色取自当前封面（每首歌一套配色）。取色只算一次并缓存，切歌换封面才重算；
     // 未就绪 / 无封面 / 灰阶封面时回落到主题色，因此进度条与播放键不会出现「没有颜色」的空档。
@@ -311,6 +341,7 @@ internal fun PortraitLayout(
     // 「逐字歌词」开关（设置 → 音频播放器设置 → 外观）。进入播放器时读一次即可 ——
     // 设置页是另一个页面，改完回来会重新组合。
     val perCharLyrics = state.perCharLyrics
+    val amllLyricEffects = state.amllLyricEffects
     // 「显示翻译」改为播放器内可实时切换：状态由 AudioPlayerScreen 持有（并同步写回设置）。
     val showLyricTranslation = state.showTranslation
     // 「更多 → 歌词」子菜单的入参（三处顶栏 + 横屏共用一个打包对象）
@@ -325,7 +356,8 @@ internal fun PortraitLayout(
     // **暂停即停**：相位循环退出、不再请求帧；同时幅度系数平滑落到 0，
     // 于是封面从当前弧位缓缓回到正中，而不是「啪」一下跳回去或僵在半空。
     // 「减少动态效果」开启时不挂动画；其它两套主题也不挂。
-    val glassFloatEnabled = isCardSkeleton && !LocalNiReduceMotion.current
+    val reduceMotion = LocalNiReduceMotion.current
+    val glassFloatEnabled = isCardSkeleton && !reduceMotion
     val glassFloatBob = rememberLoopPhase(
         enabled = glassFloatEnabled && isPlaying,
         periodMs = GLASS_FLOAT_PERIOD_MS,
@@ -498,6 +530,7 @@ internal fun PortraitLayout(
                 mesh = appleMesh,
                 // 网格接缝随封面页让位：进歌词页时收回到 0，整屏变成连续渐变
                 seam = if (showLyrics) 0.dp else coverHeight,
+                lightTone = appleLight,
             )
         }
         // 动态流光背景：无封面时作为整屏兜底；有封面时半透明叠加在色彩网格之上
@@ -521,6 +554,20 @@ internal fun PortraitLayout(
                     },
             )
         }
+    }
+
+    // 切歌过渡：Apple 歌词换曲后轻微淡入，避免整页文字「跳变」（减少动态效果时不做）
+    val appleLyricsTrackFade = remember { Animatable(1f) }
+    var lastLyricsTrackIndex by remember { mutableIntStateOf(currentIndex) }
+    LaunchedEffect(currentIndex) {
+        if (currentIndex == lastLyricsTrackIndex) return@LaunchedEffect
+        lastLyricsTrackIndex = currentIndex
+        if (reduceMotion) return@LaunchedEffect
+        appleLyricsTrackFade.snapTo(0f)
+        appleLyricsTrackFade.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(APPLE_LYRICS_TRACK_FADE_MS, easing = MotionTokens.easeEnter),
+        )
     }
 
     // 歌词页：铺满整屏的独立层（自下方上滑 + 淡入）。
@@ -564,6 +611,7 @@ internal fun PortraitLayout(
                             artist = artist,
                             modifier = Modifier.weight(1f),
                             compact = true,
+                            inkColor = appleInk,
                         )
                         TopBarActions(
                             onDownload = onDownload,
@@ -587,7 +635,8 @@ internal fun PortraitLayout(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .graphicsLayer { alpha = appleLyricsTrackFade.value },
                         contentAlignment = Alignment.Center,
                     ) {
                         LyricsView(
@@ -596,9 +645,12 @@ internal fun PortraitLayout(
                             onSeek = onSeek,
                             maxVisibleLines = Int.MAX_VALUE,
                             modifier = Modifier.fillMaxSize(),
-                            theme = theme.lyrics,
+                            theme = appleLyricsTheme,
+                            accentColor = appleInk,
+                            whiteTextColor = appleInk,
                             isPlaying = isPlaying,
                             perChar = perCharLyrics,
+                            amllEffects = amllLyricEffects,
                             showTranslation = showLyricTranslation,
                             // 任何滚动交互都把控件呼出并把自动收起计时器重新计时
                             onUserScroll = {
@@ -706,6 +758,7 @@ internal fun PortraitLayout(
                         title = title,
                         artist = artist,
                         modifier = Modifier.weight(1f),
+                        inkColor = appleInk,
                     )
                     // 同理：淡出后不再渲染动作按钮（它们是不可见的点击目标，会吃掉歌词页的点击）
                     if (artworkInteractive) {
@@ -861,6 +914,7 @@ internal fun PortraitLayout(
                                     artist = artist,
                                     modifier = Modifier.weight(1f),
                                     compact = true,
+                                    inkColor = appleInk,
                                 )
                                 TopBarActions(
                                     onDownload = onDownload,
@@ -896,11 +950,13 @@ internal fun PortraitLayout(
                                 maxVisibleLines = Int.MAX_VALUE,
                                 modifier = Modifier.fillMaxSize(),
                                 // 简约封面用自己的歌词口径：居中、字号几乎齐平、层次只由颜色给出
-                                theme = theme.lyrics,
+                                theme = if (isAppleSkeleton) appleLyricsTheme else theme.lyrics,
                                 // 简约封面：歌词高亮跟着封面强调色走，与封面页同一套配色
-                                accentColor = accent,
+                                accentColor = if (isAppleSkeleton) appleInk else accent,
+                                whiteTextColor = appleInk,
                                 isPlaying = isPlaying,
                                 perChar = perCharLyrics,
+                                amllEffects = amllLyricEffects,
                                 showTranslation = showLyricTranslation,
                             )
                         }
@@ -1343,6 +1399,7 @@ internal fun PortraitLayout(
                     positionMs = positionMs,
                     durationMs = durationMs,
                     onSeek = onSeek,
+                    tint = theme.control.tint,
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -1381,6 +1438,7 @@ internal fun PortraitLayout(
         AppleMusicBackButton(
             onBack = onBack,
             modifier = Modifier.align(Alignment.TopStart),
+            inkColor = appleInk,
         )
     }
     }
@@ -1435,6 +1493,7 @@ internal fun LandscapeLayout(
     state: AudioPlayerUiState,
     actions: AudioPlayerActions,
     style: AudioPlayerStyle = AudioPlayerStyle.APPLE_MUSIC,
+    providedApplePalette: AppleArtworkPalette? = null,
 ) {
     // 把两个 holder 摊平回局部名字：函数体是既有实现，逐处改名会产出几百行难以复核的 diff，
     // 而这段代码没有单测、只能靠真机验证。摊平后函数体**一字未动**，回归风险为零。
@@ -1452,19 +1511,47 @@ internal fun LandscapeLayout(
     ) = actions
 
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val theme = themeOf(style)
+    val baseTheme = themeOf(style)
     // 同竖屏：一律问骨架，不问 style（见 PortraitLayout 的说明）
-    val isAppleSkeleton = theme.skeleton == PlayerSkeleton.APPLE_BANNER
-    val isCardSkeleton = theme.skeleton == PlayerSkeleton.CARD
+    val isAppleSkeleton = baseTheme.skeleton == PlayerSkeleton.APPLE_BANNER
+    val isCardSkeleton = baseTheme.skeleton == PlayerSkeleton.CARD
+    val landscapeCoverFile = coverPath as? String
+    // Apple 横屏：跟随封面明暗切换浅/深极光与前景色（与竖屏同一口径）
+    val landscapePalette = providedApplePalette ?: if (isAppleSkeleton) {
+        rememberAppleArtworkPalette(
+            coverPath = landscapeCoverFile,
+            fallbackSeed = title.hashCode(),
+            fallbackTint = MaterialTheme.colorScheme.primary,
+            forceDark = PlayerSettings.appleAuroraAlwaysDarkEnabled,
+        )
+    } else {
+        AppleArtworkPalette.fallback(title.hashCode(), MaterialTheme.colorScheme.primary)
+    }
+    val landscapeAppleLight = isAppleSkeleton && landscapePalette.isLight
+    val landscapeAppleInk = if (landscapeAppleLight) ChromeDarkInk else Color.White
+    val landscapeLyricsTheme = if (landscapeAppleLight) {
+        AppleLyrics.copy(glowAlphaPerFocus = 0f, glow = null)
+    } else {
+        baseTheme.lyrics
+    }
+    val theme = if (landscapeAppleLight) {
+        baseTheme.copy(
+            chrome = baseTheme.chrome.copy(tint = ChromeTint.DARK_ON_LIGHT),
+            control = baseTheme.control.copy(tint = ChromeTint.DARK_ON_LIGHT),
+        )
+    } else {
+        baseTheme
+    }
     // 简约封面：横屏的歌词高亮与控件同样跟着封面强调色走（与竖屏同一套口径）
     val landscapeCoverAccent = if (style == AudioPlayerStyle.GLASS) {
-        rememberCoverAccent(coverPath as? String, NiExtraColors.current.isDark)
+        rememberCoverAccent(landscapeCoverFile, NiExtraColors.current.isDark)
     } else {
         null
     }
     val landscapeAccent = landscapeCoverAccent?.color ?: MaterialTheme.colorScheme.primary
     val landscapeOnAccent = landscapeCoverAccent?.onColor ?: MaterialTheme.colorScheme.onPrimary
     val landscapePerCharLyrics = state.perCharLyrics
+    val landscapeAmllLyricEffects = state.amllLyricEffects
     // 「显示翻译」改为播放器内可实时切换：状态由 AudioPlayerScreen 持有（并同步写回设置）
     val landscapeShowLyricTranslation = state.showTranslation
     val lyricMenu = LyricMenuControls(
@@ -1509,8 +1596,9 @@ internal fun LandscapeLayout(
     if (isAppleSkeleton) {
         // 横屏没有贴顶封面，整屏都是封面自身的颜色网格
         AppleArtworkMeshBackdrop(
-            mesh = rememberAppleArtworkMesh(coverPath as? String),
+            mesh = rememberAppleArtworkMesh(landscapeCoverFile),
             seam = 0.dp,
+            lightTone = landscapeAppleLight,
         )
     }
     Column(
@@ -1538,7 +1626,7 @@ internal fun LandscapeLayout(
                 !hasActiveContent -> Text(
                     text = stringResource(R.string.player_no_source),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (isAppleSkeleton) Color.White.copy(alpha = 0.6f)
+                    color = if (isAppleSkeleton) landscapeAppleInk.copy(alpha = 0.6f)
                     else onSurface.copy(alpha = 0.6f),
                 )
                 playbackError != null -> PlaybackErrorState(
@@ -1596,6 +1684,7 @@ internal fun LandscapeLayout(
                                         when (theme.chrome.tint) {
                                             ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.08f)
                                             ChromeTint.LIGHT_ON_DARK -> Color.Transparent
+                                            ChromeTint.DARK_ON_LIGHT -> Color.Transparent
                                         },
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -1606,6 +1695,7 @@ internal fun LandscapeLayout(
                                     tint = when (theme.chrome.tint) {
                                         ChromeTint.MATERIAL -> onSurface.copy(alpha = 0.8f)
                                         ChromeTint.LIGHT_ON_DARK -> Color.White.copy(alpha = 0.9f)
+                                        ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk.copy(alpha = 0.9f)
                                     },
                                 )
                             }
@@ -1616,6 +1706,7 @@ internal fun LandscapeLayout(
                                 artist = artist,
                                 modifier = Modifier.weight(1f),
                                 compact = true,
+                                inkColor = landscapeAppleInk,
                             )
                         } else {
                             Text(
@@ -1673,10 +1764,12 @@ internal fun LandscapeLayout(
                             if (isLargeScreen) 8 else 5
                         },
                         modifier = Modifier.fillMaxSize(),
-                        theme = theme.lyrics,
-                        accentColor = landscapeAccent,
+                        theme = landscapeLyricsTheme,
+                        accentColor = if (isAppleSkeleton) landscapeAppleInk else landscapeAccent,
+                        whiteTextColor = landscapeAppleInk,
                         isPlaying = isPlaying,
                         perChar = landscapePerCharLyrics,
+                        amllEffects = landscapeAmllLyricEffects,
                         showTranslation = landscapeShowLyricTranslation,
                     )
                 }
@@ -1789,10 +1882,12 @@ internal fun LandscapeLayout(
                 accentColor = when (theme.chrome.tint) {
                     ChromeTint.MATERIAL -> landscapeAccent
                     ChromeTint.LIGHT_ON_DARK -> Color.White
+                    ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk
                 },
                 trackColor = when (theme.chrome.tint) {
                     ChromeTint.MATERIAL -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
                     ChromeTint.LIGHT_ON_DARK -> Color.White.copy(alpha = 0.18f)
+                    ChromeTint.DARK_ON_LIGHT -> ChromeDarkInk.copy(alpha = 0.22f)
                 },
             )
         }

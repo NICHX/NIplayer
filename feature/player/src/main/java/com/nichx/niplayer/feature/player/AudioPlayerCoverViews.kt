@@ -278,6 +278,10 @@ internal fun CoverCard(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        MotionCoverVideo(
+            url = LocalMotionCoverUrl.current,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 

@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.nichx.niplayer.common.media.ExternalMediaShare
+import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.AudioSettings
 import com.nichx.niplayer.datastore.PlayerSettings
 import com.nichx.niplayer.datastore.ThumbnailSettings
@@ -43,6 +44,8 @@ import com.nichx.niplayer.storage.StorageFactory
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import com.nichx.niplayer.thumbnail.ThumbnailManager
+import com.nichx.niplayer.network.apple.AppleMotionCandidate
+import com.nichx.niplayer.network.apple.AppleMusicCatalog
 import com.nichx.niplayer.network.lyrics.LyricsSearchService
 import com.nichx.niplayer.network.lyrics.hasWordTimingLyrics
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -129,6 +132,7 @@ class AudioPlaybackManager @Inject constructor(
     private val thumbnailManager: ThumbnailManager,
     private val audioEffectConfigProvider: AudioEffectConfigProvider,
     private val lyricsSearchService: LyricsSearchService,
+    private val appleMusicCatalog: AppleMusicCatalog,
     private val okHttpClient: OkHttpClient,
 ) {
     private var exoPlayer: ExoPlayer? = null
@@ -274,6 +278,10 @@ class AudioPlaybackManager @Inject constructor(
     /** 当前曲目是否已有匹配封面（用于「恢复默认封面」入口显示）。 */
     private val _hasMatchedCover = MutableStateFlow(false)
     val hasMatchedCover: StateFlow<Boolean> = _hasMatchedCover.asStateFlow()
+
+    /** 当前曲目的 Apple Music 动态封面 HLS 地址（null 表示未应用）。 */
+    private val _motionCoverUrl = MutableStateFlow<String?>(null)
+    val motionCoverUrl: StateFlow<String?> = _motionCoverUrl.asStateFlow()
 
     /** 歌词加载世代号：切歌后旧协程的分阶段写入据此丢弃（@Volatile 保证跨线程可见）。 */
     @Volatile
@@ -560,15 +568,203 @@ class AudioPlaybackManager @Inject constructor(
     }
 
     /**
-     * 单独匹配封面：下载用户选中的封面候选、缓存到应用目录并立即应用到当前曲目。
+     * 应用 Apple Music 动态封面：静态封面写入匹配封面缓存作为加载/失败兜底，
+     * 动态 HLS 地址按曲目持久化并驱动播放器封面层播放。
      */
-    fun applyMatchedCover(coverUrl: String) {
+    fun applyAppleMotionCover(candidate: AppleMotionCandidate) {
+        coverSelectionGeneration++
+        autoMotionCoverJob?.cancel()
+        appleMotionCoverJob?.cancel()
+        motionArtworkRetryJob?.cancel()
+        appleMotionCoverJob = scope.launch { applyAppleMotionCoverSuspend(candidate, notify = true) }
+    }
+
+    /** 手动应用动态封面的任务（与自动检索分开，便于取消）。 */
+    @Volatile
+    private var appleMotionCoverJob: Job? = null
+
+    /**
+     * 应用动态封面（挂起版，随调用方协程取消）。
+     *
+     * 在下载前记录 [coverSelectionGeneration]：若期间用户恢复默认或手动换了封面，
+     * 立即放弃写入，避免把已过期的 Apple 图覆盖回用户选择。
+     */
+    private suspend fun applyAppleMotionCoverSuspend(candidate: AppleMotionCandidate, notify: Boolean) {
         val history = currentHistory ?: return
         val key = history.uniqueKey
         val generation = lyricLoadGeneration
+        val selection = coverSelectionGeneration
+        val coverPath = withContext(Dispatchers.IO) {
+            val bytes = downloadCoverBytes(candidate.artworkUrl)
+            if (selection != coverSelectionGeneration || currentHistory?.uniqueKey != key) {
+                return@withContext null
+            }
+            val saved = if (bytes != null) {
+                val path = OnlineCoverStore.save(context, key, bytes, userSelected = true)
+                val sid = history.storageId
+                val storagePath = history.storagePath
+                if (sid != null && !storagePath.isNullOrBlank()) {
+                    thumbnailManager.setMatchedAudioCover(sid, storagePath, bytes)
+                }
+                path
+            } else {
+                null
+            }
+            AppleMotionCoverStore.write(context, key, candidate)
+            saved
+        }
+        if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return
+        if (selection != coverSelectionGeneration) return
+        coverMissKeys.remove(key)
+        if (coverPath != null) updateCoverPath(coverPath)
+        _hasMatchedCover.value = true
+        _motionCoverUrl.value = candidate.motionUrl
+        if (notify) _coverEvents.tryEmit(context.getString(R.string.player_cover_motion_applied))
+    }
+
+    /** 动态封面记录存在但静态兜底图缺失时的补下载去重与任务。 */
+    private val motionArtworkRetryKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    @Volatile
+    private var motionArtworkRetryJob: Job? = null
+
+    /**
+     * 补下载动态封面记录里的静态兜底图（artworkUrl）。
+     *
+     * 没有它时动态视频能播，但静态封面为空 → 极光只能落回兜底色；
+     * 下载成功后用新的 `?t=` 版本路径触发封面与极光重新取色。
+     * 期间用户若恢复默认 / 手动换封面（[coverSelectionGeneration] 变化）则放弃。
+     */
+    private fun retrySavedMotionArtwork(history: HistoryDescriptor, saved: SavedMotionCover) {
+        if (saved.artworkUrl.isBlank()) return
+        val key = history.uniqueKey
+        if (!motionArtworkRetryKeys.add(key)) return
+        val selection = coverSelectionGeneration
+        motionArtworkRetryJob?.cancel()
+        motionArtworkRetryJob = scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                val bytes = downloadCoverBytes(saved.artworkUrl) ?: return@withContext null
+                if (selection != coverSelectionGeneration || currentHistory?.uniqueKey != key) {
+                    return@withContext null
+                }
+                // 用户已恢复默认 / 动态记录已被清理：不要写回
+                if (OnlineCoverStore.isDismissed(context, key) || AppleMotionCoverStore.read(context, key) == null) {
+                    return@withContext null
+                }
+                val savedPath = OnlineCoverStore.save(context, key, bytes, userSelected = true)
+                if (savedPath != null) {
+                    val sid = history.storageId
+                    val storagePath = history.storagePath
+                    if (sid != null && !storagePath.isNullOrBlank()) {
+                        thumbnailManager.setMatchedAudioCover(sid, storagePath, bytes)
+                    }
+                }
+                savedPath
+            }
+            if (path == null) {
+                // 失败允许下次播放重试
+                motionArtworkRetryKeys.remove(key)
+                return@launch
+            }
+            if (currentHistory?.uniqueKey != key || selection != coverSelectionGeneration) return@launch
+            updateCoverPath(path)
+            _hasMatchedCover.value = true
+        }
+    }
+
+    /** 本会话内已自动尝试过动态封面的曲目，避免同一首歌反复请求。 */
+    private val motionAutoAttemptedKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /** 自动动态封面检索任务：切歌 / 手动操作时作废，避免旧结果落到新曲目上。 */
+    @Volatile
+    private var autoMotionCoverJob: Job? = null
+
+    /**
+     * 封面选择版本号：恢复默认 / 手动选封面 / 手动应用动态封面时递增。
+     * 后台下载任务凭它判断结果是否已过期，避免覆盖用户刚做出的选择。
+     */
+    @Volatile
+    private var coverSelectionGeneration = 0L
+
+    /** 封面路径版本号（单调递增），见 [updateCoverPath]。 */
+    private val coverVersionSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /**
+     * 供播放器页恢复前台（例如刚在设置里打开开关）时补触发一次自动动态封面。
+     */
+    fun requestAutoMotionCover() {
+        val history = currentHistory ?: return
+        scheduleAutoMotionCover(history)
+    }
+
+    /**
+     * 自动搜索并应用动态封面（由 [PlayerSettings.autoMotionCoverEnabled] 控制，默认开启）。
+     *
+     * 跳过条件：已有动态封面 / 用户手动恢复过默认封面 / 用户手动选过静态封面。
+     * 检索与匹配全部在后台完成，成功时静默应用（不弹提示，避免每首歌都打扰）。
+     */
+    private fun scheduleAutoMotionCover(history: HistoryDescriptor) {
+        if (!PlayerSettings.autoMotionCoverEnabled) return
+        // 动态封面只在 Apple 风格展示；其它风格下不自动拉取，避免无谓流量与覆盖原静态封面
+        if (PlayerSettings.audioPlayerStyle != AudioPlayerStyle.APPLE_MUSIC) return
+        val key = history.uniqueKey
+        if (_motionCoverUrl.value != null || AppleMotionCoverStore.read(context, key) != null) return
+        if (OnlineCoverStore.isDismissed(context, key)) return
+        if (OnlineCoverStore.userSelectedPath(context, key) != null) return
+        if (!motionAutoAttemptedKeys.add(key)) return
+        val identity = motionSearchIdentity(title = _currentTitle.value, path = history.storagePath)
+        val keyword = listOf(identity.title, identity.artist)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        if (keyword.isBlank()) return
+        autoMotionCoverJob?.cancel()
+        autoMotionCoverJob = scope.launch {
+            val candidates = try {
+                appleMusicCatalog.searchMotionCovers(
+                    keyword = keyword,
+                    regions = AppleMusicCatalog.DEFAULT_REGIONS,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 网络异常允许下次播放重试
+                motionAutoAttemptedKeys.remove(key)
+                return@launch
+            }
+            if (candidates.isEmpty()) return@launch
+            val best = pickAutoMotionCandidate(candidates, identity.title, identity.artist)
+                ?: identity.alternateTitle?.let { altTitle ->
+                    pickAutoMotionCandidate(
+                        candidates = candidates,
+                        trackTitle = altTitle,
+                        trackArtist = identity.alternateArtist.orEmpty(),
+                    )
+                }
+                ?: return@launch
+            if (!PlayerSettings.autoMotionCoverEnabled) return@launch
+            if (currentHistory?.uniqueKey != key) return@launch
+            applyAppleMotionCoverSuspend(best, notify = false)
+        }
+    }
+
+    /**
+     * 单独匹配封面：下载用户选中的封面候选、缓存到应用目录并立即应用到当前曲目。
+     */
+    fun applyMatchedCover(coverUrl: String) {
+        coverSelectionGeneration++
+        autoMotionCoverJob?.cancel()
+        appleMotionCoverJob?.cancel()
+        motionArtworkRetryJob?.cancel()
+        val history = currentHistory ?: return
+        val key = history.uniqueKey
+        val generation = lyricLoadGeneration
+        val selection = coverSelectionGeneration
         scope.launch {
             val path = withContext(Dispatchers.IO) {
                 val bytes = downloadCoverBytes(coverUrl) ?: return@withContext null
+                if (selection != coverSelectionGeneration || currentHistory?.uniqueKey != key) {
+                    return@withContext null
+                }
                 val saved = OnlineCoverStore.save(context, key, bytes, userSelected = true)
                 val sid = history.storageId
                 val storagePath = history.storagePath
@@ -578,14 +774,73 @@ class AudioPlaybackManager @Inject constructor(
                 saved
             }
             if (path == null) {
-                _coverEvents.tryEmit(context.getString(R.string.player_cover_match_failed))
+                if (selection == coverSelectionGeneration) {
+                    _coverEvents.tryEmit(context.getString(R.string.player_cover_match_failed))
+                }
                 return@launch
             }
             coverMissKeys.remove(key)
             if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return@launch
+            if (selection != coverSelectionGeneration) return@launch
+            AppleMotionCoverStore.delete(context, key)
+            _motionCoverUrl.value = null
             _hasMatchedCover.value = true
             updateCoverPath(path)
             _coverEvents.tryEmit(context.getString(R.string.player_cover_match_applied))
+        }
+    }
+
+    /**
+     * 写回文件：把当前匹配封面写入音频同目录的 `cover.jpg`。
+     *
+     * - 远程/扩展存储通过 [Storage.saveFile] 写入同目录 `cover.jpg`；
+     * - 本地直链若为真实文件路径则直接写入其父目录；
+     * - 这是目录级封面，会影响同目录下没有独立封面的音频（与既有目录封面机制一致）。
+     */
+    fun writeMatchedCoverToDirectory() {
+        val history = currentHistory ?: return
+        val key = history.uniqueKey
+        val sid = history.storageId
+        val storagePath = history.storagePath
+        val localUrl = history.url
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val coverPath = OnlineCoverStore.path(context, key) ?: return@withContext false
+                val bytes = runCatching { java.io.File(coverPath).readBytes() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() } ?: return@withContext false
+                if (sid != null && !storagePath.isNullOrBlank()) {
+                    val library = mediaLibraryDao.getById(sid) ?: return@withContext false
+                    val storage = storageFactory.createOrNull(library) ?: return@withContext false
+                    try {
+                        val dir = storagePath.substringBeforeLast('/', missingDelimiterValue = "")
+                        val target = if (dir.isEmpty()) "cover.jpg" else "$dir/cover.jpg"
+                        if (storage.saveFile(target, bytes)) return@withContext true
+                        // LocalStorage 不支持 saveFile 时尝试直写真实路径
+                        val real = history.url.takeIf { it.startsWith("/") }?.let { java.io.File(it).parentFile }
+                        if (real != null) {
+                            val out = java.io.File(real, "cover.jpg")
+                            runCatching { out.writeBytes(bytes) }.isSuccess
+                        } else {
+                            false
+                        }
+                    } finally {
+                        runCatching { storage.close() }
+                    }
+                } else {
+                    // 本地直链/下载缓存
+                    val parent = when {
+                        localUrl.startsWith("file://") -> java.io.File(localUrl.removePrefix("file://")).parentFile
+                        localUrl.startsWith("/") -> java.io.File(localUrl).parentFile
+                        else -> null
+                    } ?: return@withContext false
+                    runCatching { java.io.File(parent, "cover.jpg").writeBytes(bytes) }.isSuccess
+                }
+            }
+            _coverEvents.tryEmit(
+                context.getString(
+                    if (ok) R.string.player_cover_write_back_done else R.string.player_cover_write_back_failed,
+                ),
+            )
         }
     }
 
@@ -594,6 +849,10 @@ class AudioPlaybackManager @Inject constructor(
      * 同时记录抑制标记，避免自动匹配立刻重新拉回在线封面。
      */
     fun clearMatchedCover() {
+        coverSelectionGeneration++
+        autoMotionCoverJob?.cancel()
+        appleMotionCoverJob?.cancel()
+        motionArtworkRetryJob?.cancel()
         val history = currentHistory ?: return
         val key = history.uniqueKey
         val generation = lyricLoadGeneration
@@ -603,11 +862,13 @@ class AudioPlaybackManager @Inject constructor(
             withContext(Dispatchers.IO) {
                 OnlineCoverStore.delete(context, key)
                 OnlineCoverStore.markDismissed(context, key)
+                AppleMotionCoverStore.delete(context, key)
                 if (sid != null && !storagePath.isNullOrBlank()) {
                     thumbnailManager.clearMatchedAudioCover(sid, storagePath)
                 }
             }
             if (!isCurrentLoad(generation) || currentHistory?.uniqueKey != key) return@launch
+            _motionCoverUrl.value = null
             _hasMatchedCover.value = false
             refreshAudioCover(history)
             _coverEvents.tryEmit(context.getString(R.string.player_cover_restored))
@@ -984,6 +1245,7 @@ class AudioPlaybackManager @Inject constructor(
                     _positionMs.value = current
                 }
                 _currentPositionMs = current
+                refreshLyricWidget(current)
 
                 // 周期保存：仅播放中保存（避免 STATE_ENDED 后 position=0 覆盖进度）
                 playedSeconds++
@@ -1416,7 +1678,25 @@ class AudioPlaybackManager @Inject constructor(
      * 切歌后封面都能同步更新。优先级：本地缓存 → Storage 提取 → API 兜底。
      */
     private fun refreshAudioCover(history: HistoryDescriptor) {
-        _hasMatchedCover.value = OnlineCoverStore.hasSavedCover(context, history.uniqueKey)
+        // 切歌先作废上一首仍在跑的封面提取，避免晚到的结果覆盖当前曲目（下面多处会提前 return）
+        audioCoverJob?.cancel()
+        val savedMotion = AppleMotionCoverStore.read(context, history.uniqueKey)
+        _hasMatchedCover.value =
+            OnlineCoverStore.hasSavedCover(context, history.uniqueKey) || savedMotion != null
+        _motionCoverUrl.value = savedMotion?.motionUrl
+        // 自动检索并应用动态封面（设置开关默认开启；已有动态封面 / 用户手动封面时跳过）
+        scheduleAutoMotionCover(history)
+        if (savedMotion != null) {
+            // 已应用动态封面：优先用它的静态兜底图驱动封面与极光取色，
+            // 避免缩略图生成关闭 / 无内嵌封面 / 远程源时极光落回兜底色。
+            val motionArtwork = OnlineCoverStore.userSelectedPath(context, history.uniqueKey)
+            if (motionArtwork != null) {
+                updateCoverPath(motionArtwork)
+                return
+            }
+            // 记录在但静态图缺失（例如上次下载失败）：后台补下载一次
+            retrySavedMotionArtwork(history, savedMotion)
+        }
         // 受总开关与音频封面开关双重控制
         if (!ThumbnailSettings.generateThumbnail || !ThumbnailSettings.generateForAudio) {
             _audioCoverPath.value = null
@@ -1443,6 +1723,7 @@ class AudioPlaybackManager @Inject constructor(
         val filePath = history.storagePath ?: return
         val fileName = history.url.substringAfterLast('/')
         val fileSize = history.fileSize
+        val uniqueKey = history.uniqueKey
 
         // 用户手动匹配的封面优先于内嵌 / 目录封面，保证重新播放仍展示指定封面
         OnlineCoverStore.userSelectedPath(context, history.uniqueKey)?.let { userPath ->
@@ -1468,6 +1749,7 @@ class AudioPlaybackManager @Inject constructor(
         audioCoverJob?.cancel()
         audioCoverJob = scope.launch(Dispatchers.IO) {
             try {
+                if (currentHistory?.uniqueKey != uniqueKey) return@launch
                 val library = mediaLibraryDao.getById(sid) ?: return@launch
                 val storage = storageFactory.create(library) ?: return@launch
                 try {
@@ -1475,9 +1757,11 @@ class AudioPlaybackManager @Inject constructor(
                     var loaded = false
                     if (!staleLocalCache) {
                         thumbnailManager.preloadAudioCovers(storage, sid, listOf(file)) { _, coverPath ->
-                            _audioCoverPath.value = coverPath
-                            updateCoverPath(coverPath)
-                            loaded = true
+                            if (currentHistory?.uniqueKey == uniqueKey) {
+                                _audioCoverPath.value = coverPath
+                                updateCoverPath(coverPath)
+                                loaded = true
+                            }
                         }
                     }
                     if (!loaded) {
@@ -1486,11 +1770,14 @@ class AudioPlaybackManager @Inject constructor(
                             // 源文件更新过：服务端 .cover 侧车可能还是旧图，先删旧的再传新的
                             if (staleLocalCache) thumbnailManager.deleteServerAudioCover(storage, file)
                             thumbnailManager.uploadAudioCover(storage, file)
-                            _audioCoverPath.value = path
-                            updateCoverPath(path)
+                            if (currentHistory?.uniqueKey == uniqueKey) {
+                                _audioCoverPath.value = path
+                                updateCoverPath(path)
+                            }
                         } else {
                             // 无本地封面（内嵌 + 同级目录 cover.jpg 均未命中）→ 尝试在线封面匹配
                             val onlinePath = resolveOnlineCover(history)
+                            if (currentHistory?.uniqueKey != uniqueKey) return@launch
                             if (onlinePath != null) {
                                 _hasMatchedCover.value = true
                                 updateCoverPath(onlinePath)
@@ -1507,8 +1794,10 @@ class AudioPlaybackManager @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _audioCoverPath.value = null
-                updateCoverPath(null)
+                if (currentHistory?.uniqueKey == uniqueKey) {
+                    _audioCoverPath.value = null
+                    updateCoverPath(null)
+                }
             }
         }
     }
@@ -1516,12 +1805,14 @@ class AudioPlaybackManager @Inject constructor(
     /** 本地文件（下载缓存/SAF content://）直接通过 MediaMetadataRetriever 提取封面，无内嵌时尝试在线匹配。 */
     private fun loadLocalAudioCover(history: HistoryDescriptor) {
         val source = _currentSource as? NxMediaSource.Local ?: return
+        val uniqueKey = history.uniqueKey
         audioCoverJob?.cancel()
         audioCoverJob = scope.launch(Dispatchers.IO) {
             try {
+                if (currentHistory?.uniqueKey != uniqueKey) return@launch
                 // 用户手动匹配的封面优先于内嵌封面缓存
-                OnlineCoverStore.userSelectedPath(context, history.uniqueKey)?.let { userPath ->
-                    updateCoverPath(userPath)
+                OnlineCoverStore.userSelectedPath(context, uniqueKey)?.let { userPath ->
+                    if (currentHistory?.uniqueKey == uniqueKey) updateCoverPath(userPath)
                     return@launch
                 }
                 val uri = source.uri
@@ -1537,8 +1828,10 @@ class AudioPlaybackManager @Inject constructor(
                 }
                 if (cacheFile.exists() && cacheFile.length() > 0) {
                     val path = cacheFile.absolutePath
-                    _audioCoverPath.value = path
-                    updateCoverPath(path)
+                    if (currentHistory?.uniqueKey == uniqueKey) {
+                        _audioCoverPath.value = path
+                        updateCoverPath(path)
+                    }
                     return@launch
                 }
                 val retriever = MediaMetadataRetriever()
@@ -1553,12 +1846,15 @@ class AudioPlaybackManager @Inject constructor(
                                 bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
                             }
                             val path = cacheFile.absolutePath
-                            _audioCoverPath.value = path
-                            updateCoverPath(path)
+                            if (currentHistory?.uniqueKey == uniqueKey) {
+                                _audioCoverPath.value = path
+                                updateCoverPath(path)
+                            }
                         }
                     } else {
                         // 无内嵌封面 → 尝试在线封面匹配
                         val onlinePath = resolveOnlineCover(history)
+                        if (currentHistory?.uniqueKey != uniqueKey) return@launch
                         if (onlinePath != null) {
                             _hasMatchedCover.value = true
                             updateCoverPath(onlinePath)
@@ -1572,10 +1868,37 @@ class AudioPlaybackManager @Inject constructor(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                _audioCoverPath.value = null
-                updateCoverPath(null)
+                if (currentHistory?.uniqueKey == uniqueKey) {
+                    _audioCoverPath.value = null
+                    updateCoverPath(null)
+                }
             }
         }
+    }
+
+    // ---------- 桌面歌词小组件 ----------
+
+    private var widgetLrcSource: String? = null
+    private var widgetLrcLines: List<LrcLine> = emptyList()
+    private var widgetLastLine: String? = null
+    private var widgetLastTitle: String? = null
+    private var widgetLastPlaying: Boolean? = null
+
+    /** 推送当前歌词行到桌面歌词小组件（仅在行/标题/播放态变化时更新，避免每秒无条件跨进程刷新）。 */
+    private fun refreshLyricWidget(positionMs: Long, force: Boolean = false) {
+        val lrc = _lrcText.value
+        if (lrc != widgetLrcSource) {
+            widgetLrcSource = lrc
+            widgetLrcLines = runCatching { lrc?.let { LrcParser.parse(it) } }.getOrNull().orEmpty()
+        }
+        val line = widgetLrcLines.lastOrNull { it.timeMs <= positionMs }?.text?.trim().orEmpty()
+        val title = _currentTitle.value
+        val playing = _isPlaying.value
+        if (!force && line == widgetLastLine && title == widgetLastTitle && playing == widgetLastPlaying) return
+        widgetLastLine = line
+        widgetLastTitle = title
+        widgetLastPlaying = playing
+        runCatching { LyricWidgetProvider.updateAll(context, title, line, playing) }
     }
 
     /** 本会话内已尝试且未匹配到在线封面的曲目，避免反复请求。 */
@@ -1599,6 +1922,10 @@ class AudioPlaybackManager @Inject constructor(
         if (query.isBlank()) return null
         val url = lyricsSearchService.searchCover(query) ?: return null
         val bytes = downloadCoverBytes(url) ?: return null
+        // 下载期间自动动态封面可能已落地（其静态图带用户选择标记），不要用自动静态封面覆盖
+        if (OnlineCoverStore.userSelectedPath(context, key) != null) {
+            return OnlineCoverStore.path(context, key)
+        }
         val path = OnlineCoverStore.save(context, key, bytes)
         if (path != null) {
             val sid = history.storageId
@@ -1679,6 +2006,7 @@ class AudioPlaybackManager @Inject constructor(
 
     fun pausePlayback() {
         exoPlayer?.pause()
+        refreshLyricWidget(_positionMs.value, force = true)
     }
 
     fun stopPlayback() {
@@ -1691,6 +2019,7 @@ class AudioPlaybackManager @Inject constructor(
         _isLocalSource.value = false
         _currentTitle.value = ""
         _currentArtist.value = ""
+        _motionCoverUrl.value = null
         _audioCoverPath.value = null
         setCoverBitmap(null)
         _playlist.value = emptyList()
@@ -1698,6 +2027,7 @@ class AudioPlaybackManager @Inject constructor(
         refreshUpcomingIndices()
         currentHistory = null
         applyLoadedLyrics(null, null, null, null, onlineSelected = false, probed = true)
+        refreshLyricWidget(0L, force = true)
         _playbackError.value = null
         // 播放停止后睡眠定时失去意义，一并清除，避免残留定时暂停后续会话
         sleepTimerJob?.cancel()
@@ -1723,9 +2053,9 @@ class AudioPlaybackManager @Inject constructor(
 
     fun updateCoverPath(path: String?) {
         val clean = path.asValidCoverPath()
-        // 追加 `?t=` cache-buster：同一缓存文件被**就地重算**（源文件更新后）时，路径串仍会变化，
-        // Coil 才会重新加载而不是命中旧的内存缓存。文件操作（校验 / 解码 / 通知栏）先剥掉查询串。
-        _audioCoverPath.value = clean?.let { "$it?t=${System.currentTimeMillis()}" }
+        // 追加 `?t=` 版本号：同一缓存文件被**就地重算/覆盖**（源文件更新、匹配封面、动态封面）时，
+        // 路径串必然变化，Coil、色板与网格才会重新加载；用递增序号而非毫秒时间戳，避免同毫秒碰撞。
+        _audioCoverPath.value = clean?.let { "$it?t=${coverVersionSeq.incrementAndGet()}" }
         // 封面路径变化时在 IO 线程预解码并缓存，避免通知刷新在主线程解码
         decodeCoverAsync(clean)
     }

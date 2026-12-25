@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nichx.niplayer.datastore.AudioPlayerStyle
 import com.nichx.niplayer.datastore.PlayerSettings
+import com.nichx.niplayer.network.lyrics.LyricProvider
 import com.nichx.niplayer.designsystem.components.NiDialogItem
 import com.nichx.niplayer.designsystem.components.NiListItemDialog
 import com.nichx.niplayer.designsystem.components.NiScaffold
@@ -65,6 +67,12 @@ fun AudioPlayerSettingsScreen(
     var pitchPreservation by remember { mutableStateOf(PlayerSettings.pitchPreservationEnabled) }
     var audioPlayerStyle by remember { mutableStateOf(PlayerSettings.audioPlayerStyle) }
     var lyricPerChar by remember { mutableStateOf(PlayerSettings.lyricPerCharEnabled) }
+    var lyricAmllEffects by remember { mutableStateOf(PlayerSettings.lyricAmllEffectsEnabled) }
+    var autoMotionCover by remember { mutableStateOf(PlayerSettings.autoMotionCoverEnabled) }
+    var appleAuroraAlwaysDark by remember { mutableStateOf(PlayerSettings.appleAuroraAlwaysDarkEnabled) }
+    var lyricProviders by remember {
+        mutableStateOf(LyricProvider.entries.associateWith { PlayerSettings.isLyricProviderEnabled(it.name) })
+    }
     var lyricTranslation by remember { mutableStateOf(PlayerSettings.lyricTranslationEnabled) }
     var showThresholdDialog by remember { mutableStateOf(false) }
     var showAppearanceDialog by remember { mutableStateOf(false) }
@@ -160,12 +168,42 @@ fun AudioPlayerSettingsScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SettingSwitchRow(
+                    label = stringResource(R.string.player_lyric_amll),
+                    description = stringResource(R.string.player_lyric_amll_desc),
+                    checked = lyricAmllEffects,
+                    onCheckedChange = {
+                        lyricAmllEffects = it
+                        PlayerSettings.lyricAmllEffectsEnabled = it
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingSwitchRow(
                     label = stringResource(R.string.player_lyric_translation),
                     description = stringResource(R.string.player_lyric_translation_desc),
                     checked = lyricTranslation,
                     onCheckedChange = {
                         lyricTranslation = it
                         PlayerSettings.lyricTranslationEnabled = it
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_auto_motion_cover),
+                    description = stringResource(R.string.player_auto_motion_cover_desc),
+                    checked = autoMotionCover,
+                    onCheckedChange = {
+                        autoMotionCover = it
+                        PlayerSettings.autoMotionCoverEnabled = it
+                    },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingSwitchRow(
+                    label = stringResource(R.string.player_apple_aurora_always_dark),
+                    description = stringResource(R.string.player_apple_aurora_always_dark_desc),
+                    checked = appleAuroraAlwaysDark,
+                    onCheckedChange = {
+                        appleAuroraAlwaysDark = it
+                        PlayerSettings.appleAuroraAlwaysDarkEnabled = it
                     },
                 )
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -185,6 +223,29 @@ fun AudioPlayerSettingsScreen(
                                 withContext(Dispatchers.IO) { CoverLabelFontStore.apply(context, null) }
                                 coverFontName = ""
                             }
+                        },
+                    )
+                }
+            }
+            SettingsGroupSection(
+                title = stringResource(R.string.settings_lyric_providers_group),
+                icon = Icons.Filled.Search,
+                iconBg = Color(0xFF3949AB),
+            ) {
+                LyricProvider.entries.forEachIndexed { index, provider ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 56.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                    }
+                    SettingSwitchRow(
+                        label = lyricProviderLabel(provider),
+                        description = stringResource(R.string.settings_lyric_provider_hint),
+                        checked = lyricProviders[provider] ?: true,
+                        onCheckedChange = { enabled ->
+                            lyricProviders = lyricProviders + (provider to enabled)
+                            PlayerSettings.setLyricProviderEnabled(provider.name, enabled)
                         },
                     )
                 }
@@ -244,6 +305,17 @@ fun AudioPlayerSettingsScreen(
         )
     }
 }
+
+@Composable
+private fun lyricProviderLabel(provider: LyricProvider): String = stringResource(
+    when (provider) {
+        LyricProvider.LRCLIB -> R.string.settings_lyric_provider_lrclib
+        LyricProvider.NETEASE -> R.string.settings_lyric_provider_netease
+        LyricProvider.QQ_MUSIC -> R.string.settings_lyric_provider_qq
+        LyricProvider.KUGOU -> R.string.settings_lyric_provider_kugou
+        LyricProvider.KUWO -> R.string.settings_lyric_provider_kuwo
+    },
+)
 
 /** 外观名称。**唯一**的一处 `AudioPlayerStyle` → 名称映射（穷尽 `when`，新增外观时编译器会报缺分支）。 */
 @Composable

@@ -174,6 +174,25 @@ class LyricsPayloadParsersTest {
     }
 
     @Test
+    fun `酷我单引号对象转 JSON 与 LRC 拼装`() {
+        val raw = "{'abslist':[{'MUSICRID':'MUSIC_228908','SONGNAME':'晴天','ARTIST':'周杰伦','DURATION':'269'}],'ok':true}"
+        val json = LyricsPayloadParsers.convertSingleQuotedToJson(raw)
+        val parsed = com.squareup.moshi.Moshi.Builder().build()
+            .adapter(KuwoSearchResponseDto::class.java)
+            .fromJson(json)
+        assertEquals("MUSIC_228908", parsed?.abslist?.firstOrNull()?.musicrid)
+        assertEquals("晴天", parsed?.abslist?.firstOrNull()?.songname)
+
+        val lrc = LyricsPayloadParsers.buildLrcFromKuwo(
+            listOf(
+                KuwoLyricLineDto(lineLyric = "第二句&amp;测试", time = "3.5"),
+                KuwoLyricLineDto(lineLyric = "第一句", time = "1.25"),
+            ),
+        )
+        assertEquals("[00:01.25]第一句\n[00:03.50]第二句&测试", lrc)
+    }
+
+    @Test
     fun `剥离 JSONP 包壳`() {
         assertEquals("{\"a\":1}", LyricsPayloadParsers.stripJsonpOrWrapper("callback({\"a\":1});"))
         assertEquals("{\"a\":1}", LyricsPayloadParsers.stripJsonpOrWrapper("  {\"a\":1}  "))

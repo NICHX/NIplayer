@@ -1,5 +1,6 @@
 package com.nichx.niplayer.network.lyrics
 
+import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
 /**
@@ -12,6 +13,7 @@ enum class LyricProvider {
     NETEASE,
     QQ_MUSIC,
     KUGOU,
+    KUWO,
 }
 
 /**
@@ -189,6 +191,58 @@ data class KugouLyricDownloadResponseDto(
     val content: String? = null,
     val fmt: String? = null,
     val charset: String? = null,
+)
+
+// ---------------------------------------------------------------------------
+// 酷我音乐 DTO
+// ---------------------------------------------------------------------------
+
+@JsonClass(generateAdapter = true)
+data class KuwoSearchResponseDto(
+    @Json(name = "abslist") val abslist: List<KuwoSongDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class KuwoSongDto(
+    @Json(name = "MUSICRID") val musicrid: String? = null,
+    @Json(name = "SONGNAME") val songname: String? = null,
+    @Json(name = "ARTIST") val artist: String? = null,
+    @Json(name = "DURATION") val duration: String? = null,
+    @Json(name = "ALBUM") val album: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class KuwoLyricResponseDto(
+    val data: KuwoLyricDataDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class KuwoLyricDataDto(
+    val lrclist: List<KuwoLyricLineDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class KuwoLyricLineDto(
+    val lineLyric: String? = null,
+    val time: String? = null,
+)
+
+// ---------------------------------------------------------------------------
+// Apple iTunes Search DTO（静态封面）
+// ---------------------------------------------------------------------------
+
+@JsonClass(generateAdapter = true)
+data class ItunesSearchResponseDto(
+    val results: List<ItunesSongDto>? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class ItunesSongDto(
+    val trackName: String? = null,
+    val artistName: String? = null,
+    val collectionName: String? = null,
+    val artworkUrl100: String? = null,
+    val trackTimeMillis: Long? = null,
 )
 
 /** 歌词文本是否包含逐字时间轴（Enhanced LRC 的 `<mm:ss.xx>` 或 `.nilyric` 的 `[[mm:ss.xx]]`）。 */

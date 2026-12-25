@@ -3,6 +3,8 @@ package com.nichx.niplayer.feature.player
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nichx.niplayer.network.apple.AppleMotionCandidate
+import com.nichx.niplayer.network.apple.AppleMusicCatalog
 import com.nichx.niplayer.network.lyrics.CoverCandidate
 import com.nichx.niplayer.network.lyrics.OnlineCoverRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,12 +19,22 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class CoverSearchMode {
+    STATIC,
+    MOTION,
+}
+
 data class CoverSearchUiState(
     val query: String = "",
+    val mode: CoverSearchMode = CoverSearchMode.STATIC,
     val isSearching: Boolean = false,
     val hasSearched: Boolean = false,
     val candidates: List<CoverCandidate> = emptyList(),
     val error: String? = null,
+    val motionCandidates: List<AppleMotionCandidate> = emptyList(),
+    val isSearchingMotion: Boolean = false,
+    val motionSearched: Boolean = false,
+    val motionError: String? = null,
 )
 
 enum class CoverSearchEvent {
@@ -39,6 +51,7 @@ enum class CoverSearchEvent {
 class CoverSearchViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: OnlineCoverRepository,
+    private val appleMusicCatalog: AppleMusicCatalog,
     private val audioPlaybackManager: AudioPlaybackManager,
 ) : ViewModel() {
 
@@ -52,6 +65,7 @@ class CoverSearchViewModel @Inject constructor(
     val events: StateFlow<CoverSearchEvent?> = _events.asStateFlow()
 
     private var searchJob: Job? = null
+    private var motionJob: Job? = null
     private var observeTrackJob: Job? = null
     private var boundTrackKey: String? = null
 
@@ -67,9 +81,14 @@ class CoverSearchViewModel @Inject constructor(
         initialQuery = queryInfo.keyword
         searchJob?.cancel()
         searchJob = null
+        motionJob?.cancel()
+        motionJob = null
+        val previousMode = _uiState.value.mode
         _events.value = null
-        _uiState.value = CoverSearchUiState(query = queryInfo.keyword)
-        if (queryInfo.keyword.isNotBlank()) search(queryInfo.keyword)
+        _uiState.value = CoverSearchUiState(query = queryInfo.keyword, mode = previousMode)
+        if (queryInfo.keyword.isNotBlank()) {
+            if (previousMode == CoverSearchMode.MOTION) searchMotion(queryInfo.keyword) else search(queryInfo.keyword)
+        }
     }
 
     fun startObservingTrack() {
@@ -124,10 +143,72 @@ class CoverSearchViewModel @Inject constructor(
         _events.value = CoverSearchEvent.Applied
     }
 
+    /** 切换静态 / 动态封面页签；动态页首次切换时自动搜索。 */
+    fun setMode(mode: CoverSearchMode) {
+        val state = _uiState.value
+        if (state.mode == mode) return
+        _uiState.update { it.copy(mode = mode) }
+        val query = state.query.trim()
+        if (query.isEmpty()) return
+        if (mode == CoverSearchMode.MOTION && !state.motionSearched) searchMotion(query)
+        if (mode == CoverSearchMode.STATIC && !state.hasSearched) search(query)
+    }
+
+    /** 搜索 Apple Music 动态封面专辑。 */
+    fun searchMotion(query: String) {
+        val keyword = query.trim()
+        _uiState.update { it.copy(query = query) }
+        if (keyword.isEmpty()) return
+        motionJob?.cancel()
+        motionJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingMotion = true, motionError = null) }
+            try {
+                val candidates = appleMusicCatalog.searchMotionCovers(
+                    keyword = keyword,
+                    regions = AppleMusicCatalog.DEFAULT_REGIONS,
+                )
+                _uiState.update {
+                    it.copy(
+                        isSearchingMotion = false,
+                        motionSearched = true,
+                        motionCandidates = candidates,
+                        motionError = if (candidates.isEmpty()) {
+                            context.getString(R.string.player_cover_motion_empty)
+                        } else {
+                            null
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingMotion = false,
+                        motionSearched = true,
+                        motionCandidates = emptyList(),
+                        motionError = context.getString(R.string.player_cover_motion_failed),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 应用 Apple Music 动态封面（同时缓存静态兜底图）。 */
+    fun applyMotion(candidate: AppleMotionCandidate) {
+        audioPlaybackManager.applyAppleMotionCover(candidate)
+        _events.value = CoverSearchEvent.Applied
+    }
+
     /** 恢复默认封面（清除匹配封面，回落内嵌/目录封面）。 */
     fun restoreDefaultCover() {
         audioPlaybackManager.clearMatchedCover()
         _events.value = CoverSearchEvent.Applied
+    }
+
+    /** 把当前匹配封面写回音频同目录 cover.jpg。 */
+    fun writeCoverBack() {
+        audioPlaybackManager.writeMatchedCoverToDirectory()
     }
 
     fun consumeEvent() {

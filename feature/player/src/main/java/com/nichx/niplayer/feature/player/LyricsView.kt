@@ -1,7 +1,12 @@
 package com.nichx.niplayer.feature.player
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -70,6 +75,10 @@ private const val TRANSLATION_FONT_RATIO = 0.62f
 
 /** 译文行行高相对其自身字号的倍数。 */
 private const val TRANSLATION_LINE_HEIGHT_RATIO = 1.4f
+
+/** AMLL 逐字特效：呼吸缩放幅度（当前句最大放大比例）与辉光增幅。 */
+private const val AMLL_SCALE_BOOST = 0.018f
+private const val AMLL_GLOW_BOOST = 0.45f
 
 /** 译文行不透明度相对主歌词行 alpha 的比例（比主歌词更淡）。 */
 private const val TRANSLATION_ALPHA_RATIO = 0.72f
@@ -194,10 +203,17 @@ internal fun LyricsView(
     theme: LyricsTheme = VinylLyrics,
     /** 当前句 / 逐字高亮的颜色。默认主题色；简约封面主题传入从封面取到的强调色。 */
     accentColor: Color = MaterialTheme.colorScheme.primary,
+    /**
+     * `theme.whiteText == true`（Apple 主题）时使用的文字颜色：
+     * 深色极光传白色，浅色极光传深墨色。
+     */
+    whiteTextColor: Color = Color.White,
     /** 是否正在播放：逐字铺色与荧光的动画只在播放时推进（暂停即停、不请求帧）。 */
     isPlaying: Boolean = false,
     /** 「逐字歌词高亮」开关：关掉后当前句整句同色，既不逐字铺色也不发光。 */
     perChar: Boolean = true,
+    /** AMLL 风格逐字特效：当前句呼吸缩放 + 辉光脉动（仅在逐字高亮且播放中生效）。 */
+    amllEffects: Boolean = false,
     /** 「显示翻译」开关：关掉后带译文的歌词也只显示原文。 */
     showTranslation: Boolean = true,
     onUserScroll: () -> Unit = {},
@@ -422,7 +438,7 @@ internal fun LyricsView(
                 Text(
                     text = stringResource(R.string.lyrics_empty),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (theme.whiteText) Color.White.copy(alpha = 0.6f)
+                    color = if (theme.whiteText) whiteTextColor.copy(alpha = 0.6f)
                     else MaterialTheme.colorScheme.onSurface,
                 )
             } else {
@@ -475,10 +491,12 @@ internal fun LyricsView(
                             fontBoost = fontBoost,
                             theme = theme,
                             accentColor = accentColor,
+                            whiteTextColor = whiteTextColor,
                             lineStartMs = sentenceTimeMs,
                             nextLineStartMs = lrcLines.getOrNull(sentenceIndex + 1)?.timeMs,
                             isPlaying = isPlaying,
                             perChar = perChar,
+                            amllEffects = amllEffects,
                             wordTimes = remember(sentence.wordTimes) {
                                 LyricWordTimes(sentence.wordTimes)
                             },
@@ -512,6 +530,8 @@ private fun LyricRowItem(
     theme: LyricsTheme,
     /** 当前句 / 逐字高亮的颜色。默认主题色；简约封面主题传入从封面取到的强调色。 */
     accentColor: Color = MaterialTheme.colorScheme.primary,
+    /** `theme.whiteText` 主题的文字颜色（Apple 深色极光为白、浅色极光为深墨色）。 */
+    whiteTextColor: Color = Color.White,
     wordTimes: LyricWordTimes,
     /** 本行开始时间与下一行开始时间：逐字铺色要按它们算「已唱到多少」。 */
     lineStartMs: Long,
@@ -520,6 +540,7 @@ private fun LyricRowItem(
     positionMs: State<Long>,
     isPlaying: Boolean,
     perChar: Boolean,
+    amllEffects: Boolean = false,
     interludeBefore: InterludeSpan?,
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -535,12 +556,25 @@ private fun LyricRowItem(
     // 三套主题三种口径：Apple 压得最狠 + 模糊；黑胶平缓 + 光晕 + 轻微放大；
     // 简约封面只做很轻的淡出，层次交给颜色。
     val alpha = theme.distanceCurve.opacity(lineDistance, focus)
+    // AMLL 风格特效：当前句正在逐字唱时叠加呼吸缩放与辉光脉动
+    val amllActive = amllEffects && perChar && isCurrent && isPlaying
+    val amllInfinite = rememberInfiniteTransition(label = "amllLyric")
+    val amllPulse by amllInfinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "amllPulse",
+    )
+    val amllBreath = if (amllActive) amllPulse else 0f
     // 光晕与放大是黑胶的语言（Apple 另有白色辉光）；简约封面两者都不用
-    val glowAlpha = focus * theme.glowAlphaPerFocus
+    val glowAlpha = focus * theme.glowAlphaPerFocus * (if (amllActive) 1f + AMLL_GLOW_BOOST * amllBreath else 1f)
     val blurAmount = theme.distanceCurve.blurDp(lineDistance, focus).dp
 
     // 焦点行的轻微放大：graphicsLayer 只影响绘制、不触发重新布局，避免滚动抖动
-    val focusScale = 1f + focus * theme.focusScaleAmount
+    val focusScale = 1f + focus * theme.focusScaleAmount + focus * AMLL_SCALE_BOOST * amllBreath
 
     // 逐行追赶：焦点下方的行先**抵消掉列表的滚动**（视觉上留在原地），再按距离依次抬升归位。
     // 越靠下等得越久 —— 这就是「下方歌词逐行抬升」。只有相邻向前的换句才会让 generation 变化，
@@ -559,8 +593,8 @@ private fun LyricRowItem(
     val idleFontRatio = theme.idleFontRatio
     val letterSpacing = theme.letterSpacing
 
-    val highlightColor = if (theme.whiteText) Color.White else accentColor
-    val normalColor = if (theme.whiteText) Color.White else onSurface
+    val highlightColor = if (theme.whiteText) whiteTextColor else accentColor
+    val normalColor = if (theme.whiteText) whiteTextColor else onSurface
 
     // 逐字铺色：当前句按「已唱到多少」的比例，把上层文字裁切出已唱的部分（见 perCharSung）。
     // 所有主题、所有歌词格式共用这一套 —— 有逐字时间戳的精确到词，普通 LRC 按行时长估算。
@@ -578,9 +612,9 @@ private fun LyricRowItem(
     // 荧光强度与半径：只在简约封面用，深色 / 浅色各一档（见 LyricsGlow 的说明）。
     // 名字带 glass 前缀：上面那个 glowAlpha 是另两套主题的当前句光晕，别撞。
     val glassGlowDark = NiExtraColors.current.isDark
-    val glassGlowAlpha = theme.glow?.let {
+    val glassGlowAlpha = (theme.glow?.let {
         if (glassGlowDark) it.alphaDark else it.alphaLight
-    } ?: 0f
+    } ?: 0f) * (if (amllActive) 1f + AMLL_GLOW_BOOST * amllBreath else 1f)
     val glowPx = theme.glow?.let {
         with(density) {
             (if (glassGlowDark) it.blurDark else it.blurLight).toPx()
@@ -617,6 +651,7 @@ private fun LyricRowItem(
                 span = interludeBefore,
                 positionMs = positionMs,
                 lineHeight = lineHeight,
+                dotColor = if (theme.whiteText) whiteTextColor else Color.White,
             )
         }
         Column(
@@ -642,7 +677,7 @@ private fun LyricRowItem(
                 fontWeight = FontWeight.ExtraBold,
                 shadow = if (glowAlpha > 0f) {
                     Shadow(
-                        color = Color.White.copy(alpha = glowAlpha),
+                        color = whiteTextColor.copy(alpha = glowAlpha),
                         blurRadius = theme.glowBlurRadiusPx,
                     )
                 } else {
@@ -700,20 +735,20 @@ private fun LyricRowItem(
         // 区分 —— 未唱 0.45、已唱 1.0（与原来按词上色的口径一致）；另两套用「正文色 → 强调色」。
         val highlightActive = perChar && isCurrent
         val unsungColor = if (theme.whiteText) {
-            Color.White.copy(alpha = 0.45f)
+            whiteTextColor.copy(alpha = 0.45f)
         } else {
             normalColor.copy(alpha = alpha)
         }
         val sungColor = if (theme.whiteText) {
-            Color.White
+            whiteTextColor
         } else {
             highlightColor.copy(alpha = alpha)
         }
         // 荧光层**垫在最下面**：它的裁切范围比已唱区外扩了一圈，扩出来的那点会落到未唱区，
         // 正好被下面的底层文字盖住 —— 既让首尾两个字的晕完整，又不会露出半个字。
         if (highlightActive && theme.glow != null) {
-            // 荧光颜色：白色主题（Apple）用纯白晕（它没有主题色层级）；其余用强调色
-            val glowShadowColor = if (theme.whiteText) Color.White else accentColor
+            // 荧光颜色：whiteText 主题（Apple）跟随前景色；其余用强调色
+            val glowShadowColor = if (theme.whiteText) whiteTextColor else accentColor
             // 已唱段不透明（发光）、未唱段透明（不发光）：扩出去的那圈里紧邻的未唱字就不会跟着亮
             Text(
                 text = remember(text, glowBoundary) { lyricGlowText(text, glowBoundary) },
@@ -737,7 +772,7 @@ private fun LyricRowItem(
             color = if (highlightActive) {
                 unsungColor
             } else if (theme.whiteText) {
-                Color.White.copy(alpha = alpha)
+                whiteTextColor.copy(alpha = alpha)
             } else if (isCurrent) {
                 highlightColor.copy(alpha = alpha)
             } else {
@@ -809,7 +844,7 @@ private fun LyricRowItem(
                     letterSpacing = letterSpacing,
                 ),
                 color = if (theme.whiteText) {
-                    Color.White.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO)
+                    whiteTextColor.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO)
                 } else {
                     normalColor.copy(alpha = alpha * TRANSLATION_ALPHA_RATIO)
                 },
@@ -847,6 +882,7 @@ private fun InterludeDots(
     span: InterludeSpan,
     positionMs: State<Long>,
     lineHeight: Dp,
+    dotColor: Color = Color.White,
 ) {
     val reduced = LocalNiReduceMotion.current
     val density = LocalDensity.current
@@ -892,7 +928,7 @@ private fun InterludeDots(
                 // 最后一个点随充电微微长大，收尾更有指向性。
                 val grow = if (index == INTERLUDE_DOT_COUNT - 1) 1f + progress * 0.18f else 1f
                 drawCircle(
-                    color = Color.White.copy(alpha = progress * fadeOut),
+                    color = dotColor.copy(alpha = progress * fadeOut),
                     radius = dotRadiusPx * breathe * grow,
                     center = Offset(dotRadiusPx + index * dotGapPx, centerY),
                 )

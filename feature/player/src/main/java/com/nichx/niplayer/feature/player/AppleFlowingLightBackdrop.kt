@@ -2,6 +2,9 @@ package com.nichx.niplayer.feature.player
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -28,260 +31,8 @@ import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * 兜底配色的原始色（会被 [normalizeForFlow] 归一到明度带）。
- *
- * 排版原则（原方案全挤在深蓝~紫、饱和偏低，读起来是一片"深色"）：
- * - **色相**从蓝青经靛/紫/品红平滑铺到玫红（同类相邻色，不会互补混出灰），
- *   巡游时颜色会真的"走"过一段色相，而不是同一坨紫里打转；
- * - **明度按色相亮度配对**：高亮度色相（偏蓝/青的）给高明度、低亮度色相（紫）给低明度，
- *   这样归一后 9 格的**亮度差**最大（约 0.24），明暗结构才立得住；
- * - 饱和度抬到 0.5 上下，避免发灰。
- */
-private val FALLBACK_RAW_CELLS = listOf(
-    Color(0xFF295F7A), Color(0xFF25446F), Color(0xFF111632),
-    Color(0xFF100E2A), Color(0xFF1A0F2E), Color(0xFF2C143D),
-    Color(0xFF411849), Color(0xFF63215E), Color(0xFF541C3D),
-)
-private val FALLBACK_RAW_AVERAGE = Color(0xFF2A2440)
-
-/**
- * 动态「流光」背景的取色：封面 3×3 网格均色 + 整图均色。
- *
- * 与 [AppleArtworkMeshBackdrop] 的 6×6 网格不同：这里只要 9 个色源给流光场当控制点，
- * 所以取更粗的 3×3；无封面时用 [Fallback] 兜底。
- *
- * 取色统一走 [normalizeForFlow] 做**感知亮度归一**——这是关键：直接用封面原色时，
- * 亮封面会把光场顶得发白刺眼、暗封面又因为色差被压平而整场看不出结构。
- */
-internal data class AppleArtworkPalette(
-    val cells: List<Color>,
-    val average: Color,
-) {
-    companion object {
-        /**
-         * 无封面时的兜底配色。
-         *
-         * 与封面取色走**同一套明度归一**，于是兜底与有封面的场处在同一明度带，
-         * 换歌（有封面 ⇄ 无封面）时亮度不会忽明忽暗。
-         */
-        val Fallback: AppleArtworkPalette =
-            normalizeForFlow(FALLBACK_RAW_CELLS, FALLBACK_RAW_AVERAGE, mixWithFallback = false)
-    }
-}
-
-private const val PALETTE_GRID = 3
-
-/** 取色只需 3×3 的均色，64px 已远超所需（每格约 21×21 像素）——解析越便宜越好。 */
-private const val PALETTE_SIZE = 64
-private const val PALETTE_SAMPLE_STEP = 2
-
-private val paletteCache = object : LinkedHashMap<String, AppleArtworkPalette>(0, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AppleArtworkPalette>) =
-        size > 12
-}
-
-/**
- * 读取 [coverPath] 的封面并算出流光背景用的 [AppleArtworkPalette]。
- *
- * 同一路径只算一次并缓存；封面是本地抽帧文件，直接小尺寸解码即可，不走 Coil 像素回读。
- * 未就绪或无封面时先返回 [AppleArtworkPalette.Fallback]。
- */
-@Composable
-internal fun rememberAppleArtworkPalette(coverPath: String?): AppleArtworkPalette {
-    var palette by remember(coverPath) {
-        mutableStateOf(coverPath?.let(paletteCache::get) ?: AppleArtworkPalette.Fallback)
-    }
-    LaunchedEffect(coverPath) {
-        if (coverPath.isNullOrBlank() || paletteCache.containsKey(coverPath)) return@LaunchedEffect
-        val computed = withContext(Dispatchers.IO) {
-            runCatching { decodePalette(coverPath) }.getOrNull()
-        } ?: return@LaunchedEffect
-        paletteCache[coverPath] = computed
-        palette = computed
-    }
-    return palette
-}
-
-private fun decodePalette(path: String): AppleArtworkPalette? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= PALETTE_SIZE &&
-        bounds.outHeight / (sample * 2) >= PALETTE_SIZE
-    ) {
-        sample *= 2
-    }
-    val decoded = BitmapFactory.decodeFile(
-        path,
-        BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        },
-    ) ?: return null
-    val scaled = if (decoded.width == PALETTE_SIZE && decoded.height == PALETTE_SIZE) {
-        decoded
-    } else {
-        Bitmap.createScaledBitmap(decoded, PALETTE_SIZE, PALETTE_SIZE, true)
-    }
-    val result = runCatching { makePalette(scaled) }.getOrNull()
-    if (scaled !== decoded) scaled.recycle()
-    decoded.recycle()
-    return result
-}
-
-private fun makePalette(bitmap: Bitmap): AppleArtworkPalette {
-    val width = bitmap.width
-    val height = bitmap.height
-    val cellWidth = width / PALETTE_GRID
-    val cellHeight = height / PALETTE_GRID
-    val cells = buildList(PALETTE_GRID * PALETTE_GRID) {
-        for (row in 0 until PALETTE_GRID) {
-            for (column in 0 until PALETTE_GRID) {
-                val left = column * cellWidth
-                val top = row * cellHeight
-                val right = if (column == PALETTE_GRID - 1) width else (column + 1) * cellWidth
-                val bottom = if (row == PALETTE_GRID - 1) height else (row + 1) * cellHeight
-                add(averageCell(bitmap, left, top, right, bottom))
-            }
-        }
-    }
-    return normalizeForFlow(cells, averageCell(bitmap, 0, 0, width, height))
-}
-
-private fun averageCell(
-    bitmap: Bitmap,
-    left: Int,
-    top: Int,
-    right: Int,
-    bottom: Int,
-): Color {
-    var red = 0L
-    var green = 0L
-    var blue = 0L
-    var count = 0L
-    var y = top
-    while (y < bottom) {
-        var x = left
-        while (x < right) {
-            val pixel = bitmap.getPixel(x, y)
-            red += (pixel shr 16) and 0xFF
-            green += (pixel shr 8) and 0xFF
-            blue += pixel and 0xFF
-            count++
-            x += PALETTE_SAMPLE_STEP
-        }
-        y += PALETTE_SAMPLE_STEP
-    }
-    if (count == 0L) return Color(0xFF33333D)
-    return Color(
-        red = (red.toFloat() / count / 255f).coerceIn(0f, 1f),
-        green = (green.toFloat() / count / 255f).coerceIn(0f, 1f),
-        blue = (blue.toFloat() / count / 255f).coerceIn(0f, 1f),
-        alpha = 1f,
-    )
-}
-
-/**
- * 目标「感知亮度」带。
- *
- * 用的是**亮度**（0.2126R + 0.7152G + 0.0722B，伽马编码值上的加权和）而不是 HSL 明度：
- * 紫/蓝在同一 HSL 明度下看起来暗得多，只有按亮度归一，"看起来的深浅"才控制得住、且与色相无关。
- */
-private const val FLOW_LUMINANCE_MIN = 0.12f
-private const val FLOW_LUMINANCE_MAX = 0.30f
-
-/** 封面自身亮度差小于该值时，掺入兜底配色把结构撑开（否则整场是均匀一色，看不到流动）。 */
-private const val FLOW_MIN_SPREAD = 0.10f
-
-/** 饱和度补偿与上限：避免浅色高饱和封面把背景弄得刺眼，也避免低饱和封面发灰。 */
-private const val FLOW_SATURATION_BOOST = 1.35f
-private const val FLOW_SATURATION_MAX = 0.92f
-
-/**
- * 把「封面取色」归一成流光场用的 [AppleArtworkPalette]。
- *
- * 三步：
- * 1. **饱和度补偿**（均值会把格子拉灰）；
- * 2. **补结构**：若 9 格之间的亮度差过小（近单色封面），掺入兜底配色，
- *    否则归一之后仍是一整片同色，看不出任何流动；
- * 3. **亮度归一**：把 9 格的**感知亮度**线性重映射到 `[FLOW_LUMINANCE_MIN, FLOW_LUMINANCE_MAX]`
- *    （按比例缩放 RGB，色相/彩度关系保持不变）。这是「亮封面不至于刺眼、暗封面不至于全黑」的关键：
- *    明暗差异被换成固定亮度带，白字始终可读、光场始终有结构。
- *
- * @param mixWithFallback 兜底配色自身调用时传 false，避免自引用。
- */
-private fun normalizeForFlow(
-    rawCells: List<Color>,
-    rawAverage: Color,
-    mixWithFallback: Boolean = true,
-): AppleArtworkPalette {
-    val cells = rawCells.map { it.withSaturationBoost() }
-    val average = rawAverage.withSaturationBoost()
-
-    val spread = cells.maxOf { it.flowLuminance() } - cells.minOf { it.flowLuminance() }
-    val mix = if (mixWithFallback) {
-        ((FLOW_MIN_SPREAD - spread) / FLOW_MIN_SPREAD).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val filledCells = if (mix <= 0f) {
-        cells
-    } else {
-        cells.mapIndexed { index, color ->
-            lerpRgb(color, AppleArtworkPalette.Fallback.cells[index], mix)
-        }
-    }
-    val filledAverage = if (mix <= 0f) {
-        average
-    } else {
-        lerpRgb(average, AppleArtworkPalette.Fallback.average, mix)
-    }
-
-    val filledLuminance = filledCells.map { it.flowLuminance() }
-    val low = filledLuminance.minOrNull() ?: 0f
-    val high = filledLuminance.maxOrNull() ?: 0f
-    val span = high - low
-    fun remap(color: Color): Color {
-        val t = if (span < 1e-4f) 0.5f else ((color.flowLuminance() - low) / span).coerceIn(0f, 1f)
-        val target = FLOW_LUMINANCE_MIN + t * (FLOW_LUMINANCE_MAX - FLOW_LUMINANCE_MIN)
-        val current = color.flowLuminance()
-        // 纯黑无法按比例缩放（会全 0）：退化为同等亮度的中性色
-        if (current < 1e-4f) return Color(target, target, target, alpha = 1f)
-        val scale = target / current
-        return Color(
-            red = (color.red * scale).coerceIn(0f, 1f),
-            green = (color.green * scale).coerceIn(0f, 1f),
-            blue = (color.blue * scale).coerceIn(0f, 1f),
-            alpha = 1f,
-        )
-    }
-    return AppleArtworkPalette(
-        cells = filledCells.map(::remap),
-        average = remap(filledAverage),
-    )
-}
-
-/** 感知亮度（伽马编码值上的加权和）：作为"看起来多亮"的单调代理。 */
-private fun Color.flowLuminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
-
-private fun Color.hsl(): FloatArray = FloatArray(3).also { ColorUtils.colorToHSL(toArgb(), it) }
-
-private fun Color.withSaturationBoost(): Color {
-    val hsl = hsl()
-    if (hsl[1] >= 0.08f) {
-        hsl[1] = (hsl[1] * FLOW_SATURATION_BOOST).coerceIn(0f, FLOW_SATURATION_MAX)
-    }
-    return Color(ColorUtils.HSLToColor(hsl))
-}
-
-private fun lerpRgb(from: Color, to: Color, amount: Float): Color = Color(
-    red = from.red + (to.red - from.red) * amount,
-    green = from.green + (to.green - from.green) * amount,
-    blue = from.blue + (to.blue - from.blue) * amount,
-    alpha = 1f,
-)
+/** 调色板切换时的交叉淡入时长（ms）。 */
+private const val PALETTE_FADE_MS = 720
 
 /** 流光网格尺寸（很小：GPU 放大即可，无需整屏模糊）。 */
 private const val FLOW_MESH_WIDTH = 32
@@ -304,13 +55,8 @@ private const val FLOW_SPEED = 0.85f
 /** 域扭曲强度（屏幕归一化单位）——正是它让色场「流动」而不是原地呼吸。 */
 private const val FLOW_WARP = 0.26f
 
-/** 每个色源的半径与底色权重：半径越小色块越分明，底色权重越低对比越强。 */
-private const val FLOW_SOURCE_RADIUS = 0.30f
-private const val FLOW_BASE_WEIGHT = 0.06f
-
-/** 9 个色源各自的巡游频率（整数，即 0.25 的整数倍，见 [FLOW_PHASE_PERIOD]）。 */
-private val FLOW_ORBIT_X = intArrayOf(1, 2, 3, 1, 2, 3, 1, 2, 3)
-private val FLOW_ORBIT_Y = intArrayOf(2, 3, 1, 3, 1, 2, 2, 3, 1)
+/** 角色化色源数量（主色×2、辅色、强调色、高光）。 */
+private const val FLOW_BLOB_COUNT = 5
 
 /**
  * 相位回绕点（8π = 4 整圈）。
@@ -343,11 +89,31 @@ internal fun AppleFlowingLightBackdrop(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    Crossfade(
+        targetState = palette,
+        animationSpec = tween(durationMillis = PALETTE_FADE_MS, easing = FastOutSlowInEasing),
+        label = "appleAuroraPalette",
+        modifier = modifier.fillMaxSize(),
+    ) { current ->
+        FlowingLightLayer(
+            palette = current,
+            isPlaying = isPlaying,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun FlowingLightLayer(
+    palette: AppleArtworkPalette,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val reduceMotion = LocalNiReduceMotion.current
     val pixels = remember { IntArray(FLOW_MESH_WIDTH * FLOW_MESH_HEIGHT) }
     // 每帧只算一次色源中心（复用数组，避免逐像素重复三角函数与每帧分配）
-    val centersX = remember { FloatArray(FLOW_ORBIT_X.size) }
-    val centersY = remember { FloatArray(FLOW_ORBIT_Y.size) }
+    val centersX = remember { FloatArray(FLOW_BLOB_COUNT) }
+    val centersY = remember { FloatArray(FLOW_BLOB_COUNT) }
     // 相位放在 effect 之外：暂停 / 恢复时从原处继续，不会跳回起点
     val phaseHolder = remember { floatArrayOf(0f) }
     // 本次「入场」是否已经启动过流动（同一页面内暂停/恢复不重复等待）
@@ -359,8 +125,8 @@ internal fun AppleFlowingLightBackdrop(
         List(2) { Bitmap.createBitmap(FLOW_MESH_WIDTH, FLOW_MESH_HEIGHT, Bitmap.Config.ARGB_8888) }
             .also { buffers ->
                 val scratch = IntArray(FLOW_MESH_WIDTH * FLOW_MESH_HEIGHT)
-                val scratchCentersX = FloatArray(FLOW_ORBIT_X.size)
-                val scratchCentersY = FloatArray(FLOW_ORBIT_Y.size)
+                val scratchCentersX = FloatArray(FLOW_BLOB_COUNT)
+                val scratchCentersY = FloatArray(FLOW_BLOB_COUNT)
                 fillFlowingLight(
                     scratch,
                     FLOW_MESH_WIDTH,
@@ -433,21 +199,49 @@ internal fun AppleFlowingLightBackdrop(
             dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
             filterQuality = FilterQuality.High,
         )
-        // 竖向压暗：只为白字/控件兜底，**尽量轻**——封面页能看到的流光恰好落在下半屏，
-        // 压得太重会直接把流光"压成深色"。按最亮封面测算，底部仍有 ≈5:1 的白字对比度。
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0f to Color.Black.copy(alpha = 0.04f),
-                    0.5f to Color.Black.copy(alpha = 0.08f),
-                    1f to Color.Black.copy(alpha = 0.34f),
+        if (palette.isLight) {
+            // 浅底极光配深色前景：不压黑，改为一层很轻的白色薄雾让下半屏更柔和
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.White.copy(alpha = 0.0f),
+                        0.5f to Color.White.copy(alpha = 0.06f),
+                        1f to Color.White.copy(alpha = 0.18f),
+                    ),
                 ),
-            ),
-        )
+            )
+        } else {
+            // 竖向压暗：只为白字/控件兜底，**尽量轻**——封面页能看到的流光恰好落在下半屏，
+            // 压得太重会直接把流光"压成深色"。按最亮封面测算，底部仍有 ≈5:1 的白字对比度。
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to Color.Black.copy(alpha = 0.04f),
+                        0.5f to Color.Black.copy(alpha = 0.08f),
+                        1f to Color.Black.copy(alpha = 0.34f),
+                    ),
+                ),
+            )
+        }
     }
 }
 
-/** 逐像素合成流光场：9 个巡游色源按径向权重叠加，采样坐标先过两层域扭曲。 */
+/** 新分层极光：角色化权重色源 + 大色斑 + 高光流带，避免所有颜色等权混成一片。 */
+private const val FLOW_BASE_WEIGHT = 0.14f
+private const val FLOW_BLOB_FALLOFF = 4.2f
+private const val FLOW_RIBBON_THRESHOLD = 0.82f
+private const val FLOW_RIBBON_WEIGHT = 0.12f
+
+private data class FlowBlob(
+    val color: Color,
+    val weight: Float,
+    val radius: Float,
+    val orbitX: Int,
+    val orbitY: Int,
+    val phaseOffset: Float,
+)
+
+/** 逐像素合成流光场：按角色权重叠加柔光斑块，再经过两层域扭曲。 */
 private fun fillFlowingLight(
     pixels: IntArray,
     width: Int,
@@ -457,13 +251,69 @@ private fun fillFlowingLight(
     centersX: FloatArray,
     centersY: FloatArray,
 ) {
-    val cells = palette.cells
-    val average = palette.average
-    // 色源中心只跟 phase 有关：整帧算一次即可
-    for (index in cells.indices) {
-        centersX[index] = 0.5f + 0.32f * sin(phase * FLOW_ORBIT_X[index] + index * 1.7f)
-        centersY[index] = 0.5f + 0.32f * cos(phase * FLOW_ORBIT_Y[index] + index * 0.9f)
+    val seed = palette.seed
+    val rng = java.util.Random(seed.toLong() * 31L + 17L)
+    fun seededFloat() = rng.nextFloat() * 6.2831855f
+    fun orbit(range: Int, min: Int = 1) = min + rng.nextInt(range)
+    // 每个曲目使用不同的轨道频率 / 半径 / 权重 / 相位，避免所有歌流动形状雷同
+    val blobs = listOf(
+        FlowBlob(
+            palette.dominant,
+            weight = 0.30f + rng.nextFloat() * 0.10f,
+            radius = 0.33f + rng.nextFloat() * 0.09f,
+            orbitX = orbit(4, 1),
+            orbitY = orbit(4, 2),
+            phaseOffset = seededFloat(),
+        ),
+        FlowBlob(
+            palette.dominant,
+            weight = 0.19f + rng.nextFloat() * 0.08f,
+            radius = 0.25f + rng.nextFloat() * 0.08f,
+            orbitX = orbit(5, 1),
+            orbitY = orbit(5, 1),
+            phaseOffset = seededFloat(),
+        ),
+        FlowBlob(
+            palette.secondary,
+            weight = 0.16f + rng.nextFloat() * 0.07f,
+            radius = 0.29f + rng.nextFloat() * 0.09f,
+            orbitX = orbit(5, 1),
+            orbitY = orbit(5, 1),
+            phaseOffset = seededFloat(),
+        ),
+        FlowBlob(
+            palette.accent,
+            weight = 0.11f + rng.nextFloat() * 0.05f,
+            radius = 0.20f + rng.nextFloat() * 0.07f,
+            orbitX = orbit(5, 1),
+            orbitY = orbit(5, 1),
+            phaseOffset = seededFloat(),
+        ),
+        FlowBlob(
+            palette.highlight,
+            weight = 0.05f + rng.nextFloat() * 0.03f,
+            radius = 0.13f + rng.nextFloat() * 0.05f,
+            orbitX = orbit(5, 1),
+            orbitY = orbit(5, 1),
+            phaseOffset = seededFloat(),
+        ),
+    )
+    for (index in blobs.indices) {
+        val blob = blobs[index]
+        centersX[index] = 0.5f + blob.radius * 0.9f * sin(phase * blob.orbitX + blob.phaseOffset + index * 1.1f)
+        centersY[index] = 0.5f + blob.radius * 0.9f * cos(phase * blob.orbitY + blob.phaseOffset * 0.7f + index * 0.8f)
     }
+    val ribbonPhase = seededFloat()
+    val warpPhase = seededFloat()
+    val warpStrength = FLOW_WARP * (0.85f + rng.nextFloat() * 0.30f)
+    val warpAScale = 2.6f + rng.nextFloat() * 0.8f
+    val warpBScale = 2.2f + rng.nextFloat() * 0.8f
+    val warpCScale = 4.4f + rng.nextFloat() * 1.1f
+    val warpDScale = 5.2f + rng.nextFloat() * 1.2f
+    val ribbonX = 0.8f + rng.nextFloat() * 0.7f
+    val ribbonY = 0.6f + rng.nextFloat() * 0.5f
+    val ribbonDir = if (rng.nextBoolean()) 1f else -1f
+    val diagonalGradient = (seed and 8) != 0
     val xDenominator = (width - 1).coerceAtLeast(1).toFloat()
     val yDenominator = (height - 1).coerceAtLeast(1).toFloat()
     var pixelIndex = 0
@@ -472,37 +322,73 @@ private fun fillFlowingLight(
         for (xIndex in 0 until width) {
             val u = xIndex / xDenominator
 
-            // 两层正弦构成的类卷曲场：phase 前进时整片色彩被"携带"着平移
-            // （所有乘数都是 0.25 的整数倍 —— 见 FLOW_PHASE_PERIOD 的回绕说明）
-            val warpX = sin(v * 3.0f + phase) * cos(u * 2.4f - phase * 0.75f) +
-                0.5f * sin((u + v) * 5.1f - phase * 1.25f)
-            val warpY = cos(u * 2.8f - phase) * sin(v * 2.5f + phase * 0.5f) +
-                0.5f * cos((u - v) * 5.6f + phase)
-            var sampleU = u + FLOW_WARP * warpX
-            var sampleV = v + FLOW_WARP * warpY
-            // 更细的一层：让边界读起来是"大理石纹"而不是生硬的同心圆
-            sampleU += FLOW_WARP * 0.3f * sin(sampleV * 6.9f - phase * 1.5f)
-            sampleV += FLOW_WARP * 0.3f * cos(sampleU * 7.3f + phase * 1.5f)
+            val wp = phase + warpPhase
+            val warpX = sin(v * 3.0f + wp) * cos(u * warpAScale - wp * 0.75f) +
+                0.5f * sin((u + v) * warpCScale - wp * 1.25f)
+            val warpY = cos(u * warpBScale - wp) * sin(v * 2.5f + wp * 0.5f) +
+                0.5f * cos((u - v) * warpDScale + wp)
+            var sampleU = u + warpStrength * warpX
+            var sampleV = v + warpStrength * warpY
+            sampleU += warpStrength * 0.3f * sin(sampleV * 6.9f - wp * 1.5f)
+            sampleV += warpStrength * 0.3f * cos(sampleU * 7.3f + wp * 1.5f)
 
-            var red = average.red * FLOW_BASE_WEIGHT
-            var green = average.green * FLOW_BASE_WEIGHT
-            var blue = average.blue * FLOW_BASE_WEIGHT
-            var totalWeight = FLOW_BASE_WEIGHT
-            for (index in cells.indices) {
-                val dx = (sampleU - centersX[index]) / FLOW_SOURCE_RADIUS
-                val dy = (sampleV - centersY[index]) / FLOW_SOURCE_RADIUS
-                val distanceSquared = dx * dx + dy * dy
-                val falloff = 1f / (1f + distanceSquared * 4.5f)
-                val weight = falloff * falloff
-                val color = cells[index]
-                totalWeight += weight
-                red += color.red * weight
-                green += color.green * weight
-                blue += color.blue * weight
+            // 底层：从阴影 → 主色 → 辅色的柔和过渡（部分曲目走斜向，增加构图差异）
+            val gradientT = if (diagonalGradient) sampleU * 0.35f + sampleV * 0.65f else sampleV
+            val base = if (gradientT < 0.45f) {
+                lerpColor(palette.shadow, palette.dominant, smoothStep(gradientT / 0.45f))
+            } else {
+                lerpColor(palette.dominant, palette.secondary, smoothStep((gradientT - 0.45f) / 0.55f))
             }
+            var red = base.red * FLOW_BASE_WEIGHT
+            var green = base.green * FLOW_BASE_WEIGHT
+            var blue = base.blue * FLOW_BASE_WEIGHT
+            var totalWeight = FLOW_BASE_WEIGHT
+
+            for (index in blobs.indices) {
+                val blob = blobs[index]
+                val dx = (sampleU - centersX[index]) / blob.radius
+                val dy = (sampleV - centersY[index]) / blob.radius
+                val distanceSquared = dx * dx + dy * dy
+                val falloff = 1f / (1f + distanceSquared * FLOW_BLOB_FALLOFF)
+                val weight = falloff * falloff * blob.weight * 3.0f
+                totalWeight += weight
+                red += blob.color.red * weight
+                green += blob.color.green * weight
+                blue += blob.color.blue * weight
+            }
+
+            // 顶层高光流带：让极光有“丝带”感而不是一团均匀雾
+            val ribbon = sin(
+                (sampleU * ribbonDir + sampleV * 0.8f) * ribbonX * 2.7f +
+                    sampleV * ribbonY - phase * 1.5f + ribbonPhase,
+            )
+            if (ribbon > FLOW_RIBBON_THRESHOLD) {
+                val t = (ribbon - FLOW_RIBBON_THRESHOLD) / (1f - FLOW_RIBBON_THRESHOLD)
+                val weight = t * t * FLOW_RIBBON_WEIGHT
+                totalWeight += weight
+                red += palette.highlight.red * weight
+                green += palette.highlight.green * weight
+                blue += palette.highlight.blue * weight
+            }
+
             pixels[pixelIndex++] = packArgb(red / totalWeight, green / totalWeight, blue / totalWeight)
         }
     }
+}
+
+private fun lerpColor(from: Color, to: Color, amount: Float): Color {
+    val t = amount.coerceIn(0f, 1f)
+    return Color(
+        red = from.red + (to.red - from.red) * t,
+        green = from.green + (to.green - from.green) * t,
+        blue = from.blue + (to.blue - from.blue) * t,
+        alpha = 1f,
+    )
+}
+
+private fun smoothStep(value: Float): Float {
+    val t = value.coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
 }
 
 private fun packArgb(red: Float, green: Float, blue: Float): Int =

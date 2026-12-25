@@ -1,6 +1,7 @@
 package com.nichx.niplayer.feature.home.settings
 
 import com.nichx.niplayer.feature.home.R
+import com.nichx.niplayer.datastore.OnlineLyricCache
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -81,11 +82,15 @@ class CacheManagerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val target = File(context.cacheDir, item.name)
-                if (target.isDirectory) {
-                    target.deleteRecursively()
+                if (item.name == ONLINE_LYRIC_CACHE_NAME) {
+                    OnlineLyricCache.clear(context)
                 } else {
-                    target.delete()
+                    val target = File(context.cacheDir, item.name)
+                    if (target.isDirectory) {
+                        target.deleteRecursively()
+                    } else {
+                        target.delete()
+                    }
                 }
             }
             refresh()
@@ -106,6 +111,7 @@ class CacheManagerViewModel @Inject constructor(
                     if (file.name in APP_DATA_DIRS || file.name in PROTECTED_CACHE_DIRS) return@forEach
                     file.deleteRecursively()
                 }
+                OnlineLyricCache.clear(context)
             }
             refresh()
             _uiState.update { it.copy(toastMessage = context.getString(R.string.cache_cleared_all)) }
@@ -119,8 +125,8 @@ class CacheManagerViewModel @Inject constructor(
 
     private fun scanCacheDir(): List<CacheItem> {
         val cacheDir = context.cacheDir
-        val files = cacheDir.listFiles() ?: return emptyList()
-        return files
+        val files = cacheDir.listFiles().orEmpty()
+        val cacheItems = files
             .filter { it.name !in APP_DATA_DIRS }
             .map { file ->
                 val (size, count) = if (file.isDirectory) {
@@ -137,7 +143,22 @@ class CacheManagerViewModel @Inject constructor(
                     isProtected = file.name in PROTECTED_CACHE_DIRS,
                 )
             }
-            .sortedByDescending { it.sizeBytes }
+        // 全局在线歌词缓存位于 filesDir（持久化目录），单独作为一项纳入统计与清理
+        val lyricStats = OnlineLyricCache.stats(context)
+        val lyricItem = if (lyricStats.fileCount > 0) {
+            listOf(
+                CacheItem(
+                    name = ONLINE_LYRIC_CACHE_NAME,
+                    displayName = context.getString(R.string.cache_type_online_lyrics),
+                    sizeBytes = lyricStats.totalBytes,
+                    fileCount = lyricStats.fileCount,
+                    isDirectory = true,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+        return (cacheItems + lyricItem).sortedByDescending { it.sizeBytes }
     }
 
     private fun friendlyName(dirName: String): String =
@@ -178,6 +199,9 @@ data class CacheItem(
  * 因此这里直接交给下载管理页处理，不在缓存页暴露。
  */
 private val APP_DATA_DIRS = setOf("download")
+
+/** 全局在线歌词缓存的合成缓存项名（非 cacheDir 子目录，由 [OnlineLyricCache] 单独清理）。 */
+private const val ONLINE_LYRIC_CACHE_NAME = "online_lyrics"
 
 /**
  * 属于缓存、但必须经其自身 API 清理的目录（直接删文件会破坏其内存索引）。

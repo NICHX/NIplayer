@@ -59,6 +59,8 @@ internal data class AudioPlayerUiState(
     val selectedLyricSource: LyricSource?,
     /** 逐字高亮开关（歌词面板可实时切换）。 */
     val perCharLyrics: Boolean = false,
+    /** AMLL 风格逐字特效（呼吸缩放 + 辉光脉动）。 */
+    val amllLyricEffects: Boolean = true,
     /** 当前选中的歌词来源是否包含逐字时间轴。 */
     val selectedHasWordTiming: Boolean = false,
 )
