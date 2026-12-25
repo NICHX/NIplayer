@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.nichx.niplayer.designsystem.components.NiScaffold
+import com.nichx.niplayer.designsystem.components.NiTextField
 import com.nichx.niplayer.designsystem.components.NiTopBar
 import com.nichx.niplayer.designsystem.theme.NiExtraColors
 import com.nichx.niplayer.feature.home.update.UpdateViewModel
@@ -189,6 +191,27 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         promo = fetchPromoInfo()
     }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val handleEntryClick: (SettingsEntry) -> Unit = { entry ->
+        entry.route?.let { onNavigateToGlobal(it) }
+            ?: run {
+                if (entry == SettingsEntry.UPDATE) {
+                    updateViewModel.checkUpdate(auto = false)
+                }
+            }
+    }
+    val normalizedQuery = searchQuery.trim().lowercase()
+    val filteredEntries = if (normalizedQuery.isEmpty()) {
+        emptyList()
+    } else {
+        val tokens = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        SettingsEntry.entries.filter { entry ->
+            val title = context.getString(entry.titleRes)
+            val subtitle = entry.subtitleRes?.let { context.getString(it) }.orEmpty()
+            val haystack = "$title $subtitle ${settingsSearchAliases(entry)} ${entry.name}".lowercase()
+            tokens.all { haystack.contains(it) }
+        }
+    }
 
     NiScaffold(
         topBar = { NiTopBar(title = stringResource(R.string.home_tab_settings)) },
@@ -206,35 +229,69 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            item(key = "app_info") {
-                AppInfoCard()
+            item(key = "settings_search") {
+                SettingsSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                )
             }
 
-            SettingsGroup.entries.forEach { group ->
-                item(key = "group_label_${group.name}") {
+            if (normalizedQuery.isEmpty()) {
+                item(key = "app_info") {
+                    AppInfoCard()
+                }
+
+                SettingsGroup.entries.forEach { group ->
+                    item(key = "group_label_${group.name}") {
+                        Text(
+                            text = stringResource(group.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
+                        )
+                    }
+                    item(key = "group_card_${group.name}") {
+                        if (group == SettingsGroup.OTHER) {
+                            // “其他”组：推广横幅（从 README 拉取，失败则隐藏）+ 赞助，均为外部链接
+                            OtherGroupCard(promo = promo, onOpen = openExternal)
+                        } else {
+                            SettingsGroupCard(
+                                entries = group.entries,
+                                onItemClick = handleEntryClick,
+                            )
+                        }
+                    }
+                }
+            } else {
+                item(key = "search_result_label") {
                     Text(
-                        text = stringResource(group.labelRes),
+                        text = stringResource(R.string.settings_search_results),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
                     )
                 }
-                item(key = "group_card_${group.name}") {
-                    if (group == SettingsGroup.OTHER) {
-                        // “其他”组：推广横幅（从 README 拉取，失败则隐藏）+ 赞助，均为外部链接
-                        OtherGroupCard(promo = promo, onOpen = openExternal)
+                item(key = "search_result_card") {
+                    if (filteredEntries.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(NiExtraColors.current.surfaceLevel2)
+                                .padding(horizontal = 16.dp, vertical = 20.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_search_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     } else {
                         SettingsGroupCard(
-                            entries = group.entries,
-                            onItemClick = { entry ->
-                                entry.route?.let { onNavigateToGlobal(it) }
-                                    ?: run {
-                                        if (entry == SettingsEntry.UPDATE) {
-                                            updateViewModel.checkUpdate(auto = false)
-                                        }
-                                    }
-                            },
+                            entries = filteredEntries,
+                            onItemClick = handleEntryClick,
                         )
                     }
                 }
@@ -304,6 +361,45 @@ private fun AppInfoCard() {
             }
         }
     }
+}
+
+@Composable
+private fun SettingsSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+) {
+    NiTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = stringResource(R.string.settings_search_settings),
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+            )
+        },
+        singleLine = true,
+    )
+}
+
+/** 设置项搜索别名：覆盖二级页内的常见功能关键词（中英文），让用户搜「歌词 / 均衡器 / 字幕」也能定位到对应设置页。 */
+private fun settingsSearchAliases(entry: SettingsEntry): String = when (entry) {
+    SettingsEntry.PLAYER -> "播放器 视频 解码 硬解 软解 字幕 手势 屏幕 player video decoder subtitle gesture"
+    SettingsEntry.AUDIO_PLAYER -> "音频 歌词 逐字 在线歌词 音质 封面 均衡器 音效 睡眠 audio lyrics lrc cover equalizer"
+    SettingsEntry.MEDIA_LIBRARY -> "媒体库 文件 浏览 隐藏 排序 缩略图 视图 画廊 平铺 library browser thumbnail grid gallery"
+    SettingsEntry.PLAYBACK_STATS -> "播放统计 时长 次数 stats history"
+    SettingsEntry.SCAN -> "扫描 索引 媒体扫描 scan index"
+    SettingsEntry.CACHE -> "缓存 清理 缩略图 封面 cache clear"
+    SettingsEntry.DOWNLOAD -> "下载 队列 传输 download queue"
+    SettingsEntry.BACKUP -> "备份 恢复 webdav 云同步 backup restore sync"
+    SettingsEntry.THEME -> "主题 颜色 深色 浅色 液态玻璃 壁纸 theme color dark light glass"
+    SettingsEntry.ICON -> "图标 icon launcher"
+    SettingsEntry.LANGUAGE -> "语言 中文 英文 language"
+    SettingsEntry.EXPERIMENTAL -> "实验性 功能 vr 平铺列表 experimental beta"
+    SettingsEntry.UPDATE -> "更新 版本 升级 update version"
+    SettingsEntry.ABOUT -> "关于 版本 开源 赞助 about sponsor"
+    SettingsEntry.EQUALIZER -> "均衡器 音效 前级 声道 单声道 低音 高音 equalizer eq audio effect preamp balance mono bass"
 }
 
 @Composable
@@ -642,6 +738,13 @@ enum class SettingsEntry(
         subtitleRes = R.string.settings_entry_experimental_sub,
         icon = Icons.Filled.GridView,
         iconBg = Color(0xFFB8860B),
+    ),
+    EQUALIZER(
+        route = Routes.Settings.EQUALIZER,
+        titleRes = R.string.settings_entry_equalizer,
+        subtitleRes = R.string.settings_entry_equalizer_sub,
+        icon = Icons.Filled.MusicNote,
+        iconBg = Color(0xFF8E24AA),
     ),
     UPDATE(
         route = null,

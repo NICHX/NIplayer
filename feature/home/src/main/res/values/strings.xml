@@ -305,6 +305,11 @@
     <string name="settings_entry_download_sub">管理下载与上传任务</string>
     <string name="settings_entry_cache">缓存管理</string>
     <string name="settings_entry_cache_sub">清理各类缓存</string>
+    <string name="settings_search_settings">搜索设置</string>
+    <string name="settings_search_results">搜索结果</string>
+    <string name="settings_search_empty">没有匹配的设置项</string>
+    <string name="settings_entry_equalizer">均衡器</string>
+    <string name="settings_entry_equalizer_sub">10 段均衡、前级增益、声道平衡与单声道</string>
     <string name="settings_entry_player">视频播放器</string>
     <string name="settings_entry_player_sub">内核、字幕与手势</string>
     <string name="settings_entry_audio_player">音频播放器</string>

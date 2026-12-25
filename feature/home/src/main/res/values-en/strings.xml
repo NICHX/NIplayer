@@ -305,6 +305,11 @@
     <string name="settings_entry_download_sub">Manage downloads and uploads</string>
     <string name="settings_entry_cache">Cache manager</string>
     <string name="settings_entry_cache_sub">Clear various caches</string>
+    <string name="settings_search_settings">Search settings</string>
+    <string name="settings_search_results">Search results</string>
+    <string name="settings_search_empty">No matching settings</string>
+    <string name="settings_entry_equalizer">Equalizer</string>
+    <string name="settings_entry_equalizer_sub">10-band EQ, preamp, channel balance and mono</string>
     <string name="settings_entry_player">Video player</string>
     <string name="settings_entry_player_sub">Kernel, subtitles &amp; gestures</string>
     <string name="settings_entry_audio_player">Audio player</string>
